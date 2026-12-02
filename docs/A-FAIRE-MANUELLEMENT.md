@@ -169,6 +169,13 @@ sans incident, `db/securite-3-suppression-sauvegarde.sql` retire la copie de l'�
    le journal des e-mails et vide les détails du journal d'activité.
 3. Répondez rapidement à la personne : la loi n° 2019-014 fixe un délai, à confirmer avec votre juriste.
 
+## Supprimer complètement un client
+
+`db/suppression-client.sql` (compte propriétaire) : remplacez l'adresse en haut du fichier, lancez
+d'abord avec `simulation := true` (aperçu, rien ne change), puis avec `simulation := false`. Le compte
+et ses données personnelles disparaissent ; devis, commandes et inscriptions restent sans son
+identité ; factures, paiements et attestations restent tels quels. Refusé pour un compte de l'équipe.
+
 ## Revenir en arrière après une migration
 
 Deux filets existent : la **branche Neon** de l'étape 1 (copie complète, la plus simple à utiliser)

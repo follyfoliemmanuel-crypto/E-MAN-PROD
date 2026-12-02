@@ -102,10 +102,13 @@ const slugify = (t) => t.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]
 const lines = (t) => t.split('\n').map((x) => x.trim()).filter(Boolean);
 
 function NewTrainingForm({ poles, notify, onDone, onCancel }) {
-  // Valeurs de départ reprises de la fiche (frais d'inscription, niveau) : modifiables avant de créer.
+  // Valeurs de départ reprises de la fiche (inscription, niveau, paiement, tenue, dossier) : modifiables avant de créer.
   const [f, setF] = useState(() => ({
     title: '', category_slug: poles[0]?.slug || '', domain: '', summary: '', description: '', objectives: '', program: '', published: false,
-    ...factsOf({ level: FICHE_REFERENCE.level, registration_fee_fcfa: FICHE_REFERENCE.registration_fee_fcfa }),
+    ...factsOf({
+      level: FICHE_REFERENCE.level, registration_fee_fcfa: FICHE_REFERENCE.registration_fee_fcfa, payment_terms: FICHE_REFERENCE.payment_terms,
+      extra_fees: FICHE_REFERENCE.extra_fees, admission_requirements: FICHE_REFERENCE.admission_requirements,
+    }),
   }));
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setF((x) => ({ ...x, [k]: e.target.type === 'checkbox' ? e.target.checked : e.target.value }));

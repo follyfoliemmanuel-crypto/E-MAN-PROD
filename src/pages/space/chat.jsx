@@ -169,9 +169,11 @@ function Attachment({ f, local }) {
   const isImage = f.mime_type?.startsWith('image/');
   const href = local ? f.url : `${fileUrl(f.id)}&inline=1`;
   if (isImage) {
+    // Dans la bulle : aperçu allégé (1 080 px au plus). Au clic : l'image d'origine, intacte.
+    const preview = local ? f.url : `${fileUrl(f.id)}&preview=1`;
     return (
       <a className="chatImage" href={href} target="_blank" rel="noreferrer" aria-label={`Ouvrir l’image ${f.original_name}`}>
-        <img src={href} alt={f.original_name} loading="lazy" decoding="async" />
+        <img src={preview} alt={f.original_name} loading="lazy" decoding="async" />
       </a>
     );
   }

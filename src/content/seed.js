@@ -6,7 +6,7 @@
 // prérequis, attestations, dates et places restent vides (null) et se
 // renseignent depuis l'administration.
 
-import { ficheStatements, FICHE_MODULES, FICHE_REFERENCE } from './fiche-formations.js';
+import { ficheStatements, ficheDetailsStatements, withFiche, FICHE_MODULES } from './fiche-formations.js';
 
 export const PRESTATIONS = [
   {
@@ -228,8 +228,8 @@ export const GALLERY_CATEGORIES = [
 
 /** Formations de départ + modules de la fiche absents du départ (mode démonstration, pages pré-rendues). */
 export const ALL_COURSES = [
-  ...COURSES.map((c) => (FICHE_MODULES.some((m) => m.slugs.includes(c.slug)) ? { ...c, level: FICHE_REFERENCE.level, registration_fee_fcfa: FICHE_REFERENCE.registration_fee_fcfa } : c)),
-  ...FICHE_MODULES.filter((m) => m.create).map((m) => course({ ...m.create, level: FICHE_REFERENCE.level, registration_fee_fcfa: FICHE_REFERENCE.registration_fee_fcfa, sort: 90 })),
+  ...COURSES.map((c) => (FICHE_MODULES.some((m) => m.slugs.includes(c.slug)) ? withFiche(c) : c)),
+  ...FICHE_MODULES.filter((m) => m.create).map((m) => withFiche(course({ ...m.create, sort: 90 }))),
 ];
 
 /** Requêtes de chargement initial : insertion sans écraser l'existant. */
@@ -259,6 +259,8 @@ export function seedStatements() {
   }
   // Fiche de renseignements : les 7 modules, sans doublon, une seule fois (voir fiche-formations.js).
   q.push(...ficheStatements());
+  // Fiche complète (durées et prix, frais, modalités, dossier, contenus) : une fois, sans rien effacer.
+  q.push(...ficheDetailsStatements());
   for (const [key, value] of Object.entries(CONTENT)) {
     q.push({
       text: `insert into site_settings (key, value) values ($1, $2::jsonb) on conflict (key) do nothing returning key`,

@@ -91,6 +91,9 @@ export const VARIANTS = {
   gallery: 'c_limit,w_1600/f_auto,q_auto',
   thumb: 'c_fill,w_600,h_450/f_auto,q_auto',
   avatar: 'c_fill,g_face,w_256,h_256/f_auto,q_auto',
+  // Aperçu d'une image privée dans les espaces (messagerie) : 1 080 px au plus, format et qualité
+  // automatiques, jamais agrandie ni recadrée. Lu par le serveur, jamais donné au navigateur.
+  preview: 'c_limit,w_1080,h_1080/f_auto,q_auto',
   // Photos du site (carrousel, bannières) : une taille par écran. « c_limit » n'agrandit jamais une
   // photo plus petite que la largeur demandée : pas de pixellisation ajoutée.
   w480: 'c_limit,w_480/f_auto,q_auto',
@@ -203,6 +206,21 @@ export function cloudinaryProvider(cfg) {
       if (inline && row.purpose === 'avatar') return deliveryUrl(row, 'avatar');
       // Privé : original exact, lien de 5 minutes ; affiché seulement pour les images.
       return privateDownloadUrl(row, { attachment: !(inline && rt(row) === 'image') });
+    },
+    /**
+     * Version allégée d'une image (aperçu), lue CÔTÉ SERVEUR : l'adresse signée ne sort jamais
+     * du serveur, le navigateur reçoit seulement les octets, après contrôle des droits.
+     * `accept` : en-tête Accept du navigateur (f_auto choisit WebP ou AVIF s'il les lit).
+     */
+    async readVariant(row, variant, { accept = 'image/webp,image/*', max = 3 * 1024 * 1024 } = {}) {
+      if (rt(row) !== 'image' || !VARIANTS[variant]) return null;
+      const r = await fetch(deliveryUrl(row, variant), { headers: { Accept: accept }, signal: AbortSignal.timeout(15000) });
+      if (!r.ok) throw fail(r, 'aperçu');
+      const type = String(r.headers.get('content-type') || '').split(';')[0].trim();
+      if (!/^image\/(jpeg|png|webp|avif|gif)$/.test(type)) throw new Error('cloudinary : aperçu dans un format inattendu.');
+      const data = Buffer.from(await r.arrayBuffer());
+      if (!data.length || data.length > max) throw new Error('cloudinary : aperçu de taille inattendue.');
+      return { data, type };
     },
     /** Adresse publique durable (réalisations), mise en cache par le CDN de Cloudinary. */
     publicUrl(row, variant = 'gallery') {

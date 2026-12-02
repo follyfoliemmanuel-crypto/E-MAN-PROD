@@ -66,7 +66,7 @@ export default handler({
 
   async GET(req, res) {
     const q = readQuery(req, {
-      limits: Q.flag, cron: Q.oneOf(['cleanup']), id: Q.id('Fichier'), inline: Q.flag, direct: Q.flag, info: Q.flag, stream: Q.flag,
+      limits: Q.flag, cron: Q.oneOf(['cleanup']), id: Q.id('Fichier'), inline: Q.flag, direct: Q.flag, info: Q.flag, stream: Q.flag, preview: Q.flag,
       // Lien du stockage local de développement (signé par le serveur).
       local: Q.oneOf(['get', 'put']), key: Q.text(200), type: Q.text(120), size: Q.text(15), name: Q.text(255), exp: Q.text(15), sig: Q.text(64),
     });
@@ -125,6 +125,24 @@ export default handler({
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
       return res.end(req.method === 'HEAD' ? undefined : data.subarray(start, end + 1));
+    }
+    if (q.preview === '1') {
+      // Aperçu allégé d'une image (messagerie) ; sinon, repli sur l'image d'origine ci-dessous.
+      const p = await files.readPreview(actor, id, String(req.headers.accept || '').slice(0, 200) || undefined);
+      if (p) {
+        res.statusCode = 200;
+        res.setHeader('Content-Type', p.type);
+        res.setHeader('Content-Length', String(p.data.length));
+        res.setHeader('Content-Disposition', 'inline');
+        // Un fichier envoyé ne change jamais (identifiant unique) : mis en cache dans le navigateur
+        // de la personne seulement (privé), pour ne pas relire l'aperçu à chaque ouverture.
+        res.setHeader('Cache-Control', 'private, max-age=86400');
+        res.setHeader('Vary', 'Accept, Cookie');
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+        return res.end(req.method === 'HEAD' ? undefined : p.data);
+      }
+      q.inline = '1';
     }
     const url = await files.downloadUrl(actor, id, { inline: q.inline === '1', direct: q.direct === '1' });
     if (q.info === '1') return send(res, 200, { url });

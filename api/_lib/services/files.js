@@ -306,6 +306,27 @@ export async function downloadUrl(actor, id, { inline = false, direct = false } 
 }
 
 /**
+ * Aperçu léger d'une image privée (messagerie des espaces client et admin) : l'original reste
+ * intact chez Cloudinary pour l'impression ; seul l'affichage dans la conversation est allégé.
+ * Mêmes droits que le téléchargement. null = pas d'aperçu possible (ancien stockage, autre format,
+ * Cloudinary indisponible) : l'appelant affiche alors l'original, comme avant.
+ */
+export async function readPreview(actor, id, accept) {
+  const f = await loadFile(id);
+  if (!(await canRead(actor, f))) throw new HttpError(404, 'Fichier introuvable.');
+  if (f.status !== 'ready') throw new HttpError(409, 'Ce fichier n’est pas encore disponible.');
+  if (!f.mime_type.startsWith('image/') || f.driver !== 'cloudinary' || f.resource_type !== 'image') return null;
+  const store = providerOf(f);
+  if (!store.readVariant) return null;
+  try {
+    return await store.readVariant(f, 'preview', { accept });
+  } catch (err) {
+    logStorageError('preview', f, err);
+    return null;
+  }
+}
+
+/**
  * Lecture d'un message vocal DANS la conversation : le fichier passe par le site (mêmes droits que
  * le téléchargement), avec son vrai type audio et sans « téléchargement forcé ». Cloudinary sert les
  * fichiers privés comme des téléchargements depuis un autre domaine : le navigateur ne pouvait pas

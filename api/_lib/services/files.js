@@ -76,7 +76,8 @@ export const PURPOSES = {
 const TARGET_COLUMN = { quote: 'quote_id', order: 'order_id', message: 'message_id', portfolio: 'portfolio_item_id', enrollment: 'enrollment_id', session: 'session_id' };
 
 const FILE_COLS = `f.id, f.purpose, f.original_name, f.mime_type, f.size_bytes::float8 as size_bytes, f.visibility, f.status,
-  f.owner_id, f.quote_id, f.order_id, f.message_id, f.portfolio_item_id, f.enrollment_id, f.session_id, f.created_at, f.confirmed_at`;
+  f.owner_id, f.quote_id, f.order_id, f.message_id, f.portfolio_item_id, f.enrollment_id, f.session_id, f.created_at, f.confirmed_at,
+  f.depot_session_id`;
 const STORE_COLS = 'f.storage_key, f.driver, f.resource_type, f.remote_type, f.remote_version, f.remote_format';
 
 /** Appel au fournisseur : erreur journalisée (sans secret), message clair pour la personne. */
@@ -113,7 +114,10 @@ export function cleanName(name) {
 
 /** Reconnaît le format à partir de l'extension, puis vérifie le type MIME annoncé par le navigateur. */
 export function formatFor(purpose, filename, declaredMime) {
-  const rules = PURPOSES[purpose];
+  return formatIn(PURPOSES[purpose].formats, filename, declaredMime);
+}
+function formatIn(formats, filename, declaredMime) {
+  const rules = { formats };
   const ext = (filename.match(/\.([a-z0-9]{2,5})$/i)?.[1] || '').toLowerCase();
   const key = rules.formats.find((f) => FORMATS[f].ext.includes(ext));
   const accepted = rules.formats.flatMap((f) => FORMATS[f].ext).join(', ');
@@ -198,6 +202,8 @@ async function teamOf(actor, f) {
   if (f.purpose === 'avatar') return isTeam(actor, 'clients') || isTeam(actor, 'support');
   // Fichier de messagerie pas encore envoyé : visible de son auteur seulement.
   if (f.purpose === 'message' && !f.message_id) return false;
+  // Fichier d'un dépôt public pas encore rattaché à sa commande : personne (seul le serveur, par la session).
+  if (f.depot_session_id && !f.order_id) return false;
   if (f.enrollment_id || f.session_id) return isTeam(actor, 'trainings');
   if (f.quote_id) return isTeam(actor, 'quotes');
   if (f.order_id) return isTeam(actor, 'orders');
@@ -218,6 +224,12 @@ async function loadFile(id) {
 export async function confirmUpload(actor, id) {
   const f = await loadFile(id);
   if (!(await teamOf(actor, f)) && f.owner_id !== actor?.id) throw new HttpError(404, 'Fichier introuvable.');
+  return verifyUpload(actor, f);
+}
+
+/** Contrôles du fichier reçu (taille, format réel, contenu) ; refus = fichier effacé du stockage. */
+async function verifyUpload(actor, f) {
+  const id = f.id;
   if (f.status === 'ready') return publicFile(f);
   if (f.status === 'rejected') throw new HttpError(409, 'Ce fichier a été refusé.');
   const store = providerOf(f);
@@ -227,7 +239,7 @@ export async function confirmUpload(actor, id) {
   const key = Object.keys(FORMATS).find((k) => FORMATS[k].mime === f.mime_type && (f.resource_type === 'image' || FORMATS[k].ext.includes(ext)));
   // Photo réencodée à l'arrivée : la taille change forcément (elle reste sous la limite de l'usage).
   const reencoded = store.kind === 'cloudinary' && f.resource_type === 'image' && REENCODE[f.purpose];
-  const max = maxBytesFor(f.purpose);
+  const max = f.depot_session_id ? DEPOT_HARD_MAX : maxBytesFor(f.purpose);
   let problem = reencoded ? (stat.size > max ? 'il est trop volumineux' : null) : stat.size !== f.size_bytes ? 'la taille reçue ne correspond pas' : null;
   if (!problem && store.kind === 'cloudinary') {
     if (stat.resourceType !== f.resource_type || stat.type !== f.remote_type) problem = 'il n’a pas été enregistré comme prévu';
@@ -395,7 +407,8 @@ export async function cleanupPending(actor) {
   // Aussi : fichiers de messagerie envoyés mais jamais rattachés à un message (envoi abandonné).
   const rows = await query(`select f.id, f.purpose, f.visibility, f.mime_type, ${STORE_COLS} from uploaded_files f
     where f.created_at < now() - interval '24 hours'
-      and (f.status in ('pending','rejected') or (f.purpose = 'message' and f.message_id is null))`);
+      and (f.status in ('pending','rejected') or (f.purpose = 'message' and f.message_id is null)
+           or (f.depot_session_id is not null and f.order_id is null))`);
   if (!rows.length) return { removed: 0, kept: 0 };
   let removed = 0;
   for (const r of rows) {
@@ -411,4 +424,89 @@ export async function cleanupPending(actor) {
   }
   await logActivity(actor, 'file.cleanup', 'file', 'pending', { removed, kept: rows.length - removed });
   return { removed, kept: rows.length - removed };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dépôt public (QR code / lien /depot) : envoi SANS compte. Le navigateur n'obtient qu'une
+// autorisation d'envoi signée pour un fichier précis ; le fichier reste invisible de tous tant
+// qu'il n'est pas vérifié et rattaché à la commande créée.
+// ---------------------------------------------------------------------------------------------
+const DEPOT_HARD_MAX = 25 * MB;
+
+/** Étape 1 (dépôt) : autorisation d'envoi d'un fichier pour une session de dépôt. */
+export async function createDepotUpload(sessionId, { filename, mime_type: declaredMime, size }, { formats, maxBytes }) {
+  const name = cleanName(filename);
+  const format = formatIn(formats, name, declaredMime);
+  if (!Number.isInteger(size) || size <= 0) throw new HttpError(400, 'Taille du fichier invalide.');
+  const account = storageStatus().max_bytes;
+  const max = Math.min(maxBytes, DEPOT_HARD_MAX, account || Infinity);
+  if (size > max) throw new HttpError(413, `« ${name} » est trop volumineux : ${Math.round((max / MB) * 10) / 10} Mo maximum par fichier. Pour un fichier plus lourd, apportez-le sur clé USB ou envoyez-le sur WhatsApp.`);
+  const store = providerFor();
+  const now = new Date();
+  const id = randomUUID();
+  const ext = format.key === 'jpg' ? 'jpg' : format.ext;
+  const key = `order/${now.getUTCFullYear()}/${String(now.getUTCMonth() + 1).padStart(2, '0')}/${id}.${ext}`;
+  const prepared = store.prepareUpload({ key, ext: format.key, contentType: format.mime, size, visibility: 'private', reencode: null });
+  await query(
+    `insert into uploaded_files (id, owner_id, purpose, driver, storage_key, resource_type, remote_type, original_name, mime_type, size_bytes, visibility, depot_session_id)
+     values ($1, null, 'order', $2, $3, $4, $5, $6, $7, $8, 'private', $9) returning id`,
+    [id, store.name, prepared.storage_key, prepared.resource_type || null, prepared.remote_type || null, name, format.mime, size, sessionId],
+  );
+  return { file_id: id, max_bytes: max, upload: prepared.upload };
+}
+
+/** Étape 3 (dépôt) : vérification complète d'un fichier de la session (format réel, contenu). */
+export async function confirmDepotFile(sessionId, id) {
+  const f = await loadFile(id);
+  if (f.depot_session_id !== sessionId || f.order_id) throw new HttpError(404, 'Fichier introuvable.');
+  return verifyUpload({ id: null, role: 'guest' }, f);
+}
+
+/** Retire un fichier d'une session de dépôt (le client l'enlève de sa liste). */
+export async function removeDepotFile(sessionId, id) {
+  const f = await loadFile(id);
+  if (f.depot_session_id !== sessionId || f.order_id) throw new HttpError(404, 'Fichier introuvable.');
+  await guarded('delete', f, () => providerOf(f).remove(f));
+  await query('delete from uploaded_files where id = $1 returning id', [id]);
+  return { ok: true };
+}
+
+/**
+ * Efface les fichiers d'une commande (conservation expirée). Le fournisseur d'abord : en cas
+ * d'échec, la ligne reste et l'effacement est retenté au prochain passage. Renvoie le détail.
+ */
+export async function purgeOrderFiles(orderId) {
+  const rows = await query(`select f.id, f.purpose, f.visibility, f.mime_type, f.original_name, f.size_bytes::float8 as size_bytes, ${STORE_COLS}
+                              from uploaded_files f where f.order_id = $1`, [orderId]);
+  const removed = [];
+  const failed = [];
+  for (const r of rows) {
+    try {
+      await providerOf(r).remove(r);
+    } catch (err) {
+      logStorageError('purge', r, err);
+      failed.push(r.original_name);
+      continue;
+    }
+    await query('delete from uploaded_files where id = $1 returning id', [r.id]);
+    removed.push({ name: r.original_name, size: r.size_bytes });
+  }
+  return { removed, failed };
+}
+
+/**
+ * Lecture d'un document par le site pour l'aperçu et l'impression (PDF, images) : mêmes droits
+ * que le téléchargement. Limité à VIEW_MAX (une réponse de fonction Vercel est plafonnée à
+ * 4,5 Mo) ; au-delà, le navigateur ouvre le fichier d'origine dans un nouvel onglet.
+ */
+export const VIEW_MAX = 4 * MB;
+export async function readForView(actor, id) {
+  const f = await loadFile(id);
+  if (!(await canRead(actor, f))) throw new HttpError(404, 'Fichier introuvable.');
+  if (f.status !== 'ready') throw new HttpError(409, 'Ce fichier n’est pas encore disponible.');
+  if (!(f.mime_type === 'application/pdf' || f.mime_type.startsWith('image/'))) throw new HttpError(415, 'Aperçu réservé aux PDF et aux images : téléchargez ce fichier.');
+  if (Number(f.size_bytes) > VIEW_MAX) throw new HttpError(413, 'Fichier trop lourd pour l’aperçu intégré : ouvrez-le dans un nouvel onglet.');
+  const data = await guarded('view', f, () => providerOf(f).read(f));
+  if (!data) throw new HttpError(404, 'Fichier introuvable.');
+  return { data, mime: f.mime_type, name: f.original_name };
 }

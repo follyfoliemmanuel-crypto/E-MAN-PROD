@@ -13,11 +13,15 @@ export const QUOTE_LABELS = {
   refuse: 'Refusé', expire: 'Expiré', annule: 'Annulé',
 };
 export const ORDER_LABELS = {
-  en_attente: 'À confirmer', confirmee: 'Confirmée', en_production: 'En production', terminee: 'Terminée (prête)', livree: 'Livrée', annulee: 'Annulée',
+  en_attente: 'À confirmer', confirmee: 'Confirmée', en_production: 'En production', en_suspens: 'En attente de précisions', terminee: 'Terminée (prête)', livree: 'Livrée', annulee: 'Annulée',
+};
+/** Commandes reçues par le dépôt public (QR code) : les statuts tels que l'équipe les nomme. */
+export const DEPOT_LABELS = {
+  en_attente: 'Nouvelle', confirmee: 'En cours de traitement', en_production: 'En production', en_suspens: 'En attente', terminee: 'Terminée', livree: 'Retirée par le client', annulee: 'Annulée',
 };
 /** Ce que voit le client : des mots simples sur l'avancement de sa commande. */
 export const CLIENT_ORDER_LABELS = {
-  en_attente: 'En attente de confirmation', confirmee: 'Confirmée', en_production: 'En cours', terminee: 'Prête', livree: 'Livrée', annulee: 'Annulée',
+  en_attente: 'En attente de confirmation', confirmee: 'Confirmée', en_production: 'En cours', en_suspens: 'En attente de précisions', terminee: 'Prête', livree: 'Livrée', annulee: 'Annulée',
 };
 export const PAYMENT_LABELS = { non_paye: 'Non payé', acompte: 'Acompte payé', paye: 'Payé' };
 export const TRAINING_STATUSES = ['Nouvelle demande', 'Contacté', 'Inscrit', 'Terminé', 'Annulé'];
@@ -304,6 +308,43 @@ export function fileLimits() {
   limitsPromise ||= call('/api/files?limits=1').then((r) => r.limits).catch(() => { limitsPromise = null; return {}; });
   return limitsPromise;
 }
+/**
+ * Dépôt public par QR code (page /depot, sans compte). Chaque fichier part directement au
+ * stockage avec une autorisation signée par le serveur ; la commande n'est créée qu'à l'envoi.
+ */
+export const depotApi = {
+  config: () => call('/api/orders?depot=config').then((r) => r.depot),
+  start: (elapsedMs, website = '') => call('/api/orders', { method: 'POST', body: { action: 'depot.start', elapsed_ms: elapsedMs, website } }),
+  remove: (token, id) => call('/api/orders', { method: 'POST', body: { action: 'depot.remove', token, id } }),
+  submit: (body) => call('/api/orders', { method: 'POST', body: { action: 'depot.submit', ...body } }),
+  /** Envoie un fichier ; onProgress(0..1). Renvoie l'identifiant du fichier reçu. */
+  async send(token, file, onProgress) {
+    const { file_id: id, upload } = await call('/api/orders', { method: 'POST', body: { action: 'depot.file', token, filename: file.name, mime_type: file.type || '', size: file.size } });
+    let res;
+    try {
+      if (upload.fields) {
+        const form = new FormData();
+        for (const [k, v] of Object.entries(upload.fields)) form.append(k, v);
+        form.append('file', file);
+        res = await sendWithProgress(upload.url, { method: upload.method || 'POST', body: form }, onProgress);
+      } else {
+        res = await sendWithProgress(upload.url, { method: upload.method, headers: upload.headers, body: file }, onProgress);
+      }
+    } catch {
+      throw new Error('Envoi interrompu. Vérifiez votre connexion, puis réessayez.');
+    }
+    if (!res.ok) {
+      const detail = await res.json().then((j) => j?.error?.message || '').catch(() => '');
+      throw new Error(/size|large/i.test(detail) || res.status === 413 ? 'Fichier trop volumineux pour le stockage.' : 'Le stockage a refusé ce fichier. Réessayez.');
+    }
+    return id;
+  },
+  admin: () => call('/api/orders?depot=admin').then((r) => r.depot),
+  save: (settings) => call('/api/orders', { method: 'POST', body: { action: 'depot.settings', ...settings } }).then((r) => r.depot),
+};
+/** Document lu par le site (aperçu, impression) : PDF et images jusqu'à 4 Mo. */
+export const fileViewUrl = (id) => `/api/files?id=${encodeURIComponent(id)}&view=1`;
+
 export const formatMb = (bytes) => `${Math.round((bytes / 1048576) * 10) / 10} Mo`.replace('.', ',');
 export const fileUrl = (id) => `/api/files?id=${encodeURIComponent(id)}`;
 

@@ -20,6 +20,11 @@ import { NotFound } from './components/page.jsx';
 // L'espace client et administrateur n'est téléchargé qu'à son ouverture : les visiteurs
 // du site public ne chargent pas ce code (environ 40 % du JavaScript de l'application).
 const Dashboard = lazy(() => import('./pages/Dashboard.jsx'));
+// Dépôt de fichiers par QR code et son affiche imprimable : pages autonomes (sans menu ni pied
+// de page), chargées seulement à leur ouverture.
+const Depot = lazy(() => import('./pages/depot.jsx'));
+const DepotPoster = lazy(() => import('./pages/depotPoster.jsx'));
+const STANDALONE = { '/depot': Depot, '/depot/affiche': DepotPoster };
 
 const PAGES = {
   '/': Home,
@@ -56,7 +61,20 @@ function HashOnLoad() {
   return null;
 }
 
-export default function App() {
+export default function Root() {
+  const path = usePath();
+  const Standalone = STANDALONE[path];
+  if (Standalone) {
+    return (
+      <Suspense fallback={<p className="muted" style={{ padding: 24 }}>Chargement…</p>}>
+        <Standalone />
+      </Suspense>
+    );
+  }
+  return <App />;
+}
+
+function App() {
   const path = usePath();
   const route = resolve(path);
   useSeo(route.dynamic ? null : path);

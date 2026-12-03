@@ -1664,3 +1664,130 @@ html[data-space='client'] .spaceMain { padding-bottom: max(96px, clamp(20px, 3vw
   .cookieBar { left: 8px; right: 8px; bottom: 8px; }
   .cookieActions .btn { flex: 1 1 auto; }
 }
+
+/* ---------------------------------------------------------------------------------------
+   Dépôt de fichiers par QR code (/depot) : page autonome, pensée d'abord pour le téléphone.
+   --------------------------------------------------------------------------------------- */
+.depot { min-height: 100vh; background: var(--plate); }
+.depotBar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px var(--gutter); background: #fff; border-bottom: 3px solid var(--red); }
+.depotBar img { height: 40px; width: auto; }
+.depotBar span { font-weight: 600; color: var(--navy); font-size: .95rem; }
+.depotMain { max-width: 640px; margin: 0 auto; padding: 20px 16px 48px; }
+.depotCard { background: #fff; border-radius: var(--radius); box-shadow: var(--shadow); padding: clamp(18px, 4vw, 28px); display: grid; gap: 18px; }
+.depotTitle { font-family: var(--display); font-size: clamp(1.45rem, 5vw, 1.8rem); line-height: 1.2; margin: 0; color: var(--navy); }
+.depotLead { margin: -6px 0 0; color: var(--muted); }
+.depotTrap { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.depotDrop { border: 2px dashed var(--field); border-radius: var(--radius); padding: 22px 16px; display: grid; justify-items: center; gap: 8px; text-align: center; background: var(--sky); transition: border-color .2s, background .2s; }
+.depotDrop.over { border-color: var(--blue); background: var(--blue-soft); }
+.depotDrop.hasFiles { padding: 14px 16px; background: #fff; }
+.depotDrop .hint { margin: 0; }
+.depotPick { min-height: 56px; font-size: 1.05rem; padding-inline: 28px; }
+.depotFiles { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.depotFile { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 10px; padding: 10px 6px 10px 12px; border: 1px solid var(--rule); border-radius: 10px; background: #fff; }
+.depotFile > svg { color: var(--blue); }
+.depotFile.ready > svg { color: #0f7a3e; }
+.depotFile.error { border-color: #f1b4b7; background: #fdf3f3; }
+.depotFileName { display: grid; gap: 2px; min-width: 0; }
+.depotFileName strong { font-weight: 600; font-size: .95rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.depotFileName small { color: var(--muted); }
+.depotFileError { color: #8e0d14 !important; }
+.depotProgress { display: block; height: 4px; background: var(--rule); border-radius: 2px; overflow: hidden; margin-top: 4px; }
+.depotProgress span { display: block; height: 100%; background: var(--blue); transition: width .2s; }
+.depotModes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.depotMode { display: flex; gap: 10px; align-items: flex-start; text-align: left; padding: 12px; border: 1.5px solid var(--rule); border-radius: 12px; background: #fff; color: var(--ink); cursor: pointer; }
+.depotMode svg { flex: none; margin-top: 3px; color: var(--muted); }
+.depotMode span { display: grid; gap: 2px; }
+.depotMode small { color: var(--muted); font-size: .82rem; line-height: 1.35; }
+.depotMode.on { border-color: var(--navy); box-shadow: inset 0 0 0 1px var(--navy); background: var(--sky); }
+.depotMode.on svg { color: var(--red); }
+.depotDetail { border: 0; margin: 0; padding: 0; display: grid; gap: 12px; }
+.depotCats { display: flex; flex-wrap: wrap; gap: 8px; }
+.depotCats .chip { min-height: 40px; }
+.depotFields { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.depotContact { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.depotSend { min-height: 56px; font-size: 1.05rem; width: 100%; justify-content: center; }
+.depotPrivacy { margin: -6px 0 0; text-align: center; }
+.depotDone { text-align: center; justify-items: center; }
+.depotDoneIcon { color: #0f7a3e; }
+.depotRef { font-family: var(--display); font-size: clamp(1.8rem, 8vw, 2.4rem); font-weight: 700; letter-spacing: .02em; color: var(--navy); background: var(--sky); border-radius: 12px; padding: 10px 18px; margin: 0; }
+.depotSheet { position: fixed; inset: 0; background: rgba(15, 27, 61, .55); display: grid; align-items: end; justify-items: center; z-index: 50; }
+.depotSheetBody { background: #fff; width: 100%; max-width: 640px; max-height: 88vh; overflow-y: auto; border-radius: 18px 18px 0 0; padding: 22px 20px 28px; display: grid; gap: 16px; outline: none; }
+.depotRecap { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; }
+.depotRecap dt { font-weight: 600; color: var(--muted); }
+.depotRecap dd { margin: 0; overflow-wrap: anywhere; }
+.depotRecap ul { margin: 0; padding-left: 18px; }
+@media (min-width: 700px) { .depotSheet { align-items: center; } .depotSheetBody { border-radius: 18px; } }
+@media (max-width: 480px) {
+  .depotModes, .depotContact { grid-template-columns: 1fr; }
+  .depotRecap { grid-template-columns: 1fr; gap: 2px; }
+  .depotRecap dd { margin-bottom: 8px; }
+}
+
+/* Affiche imprimable du QR code (/depot/affiche) */
+.poster { min-height: 100vh; background: #dfe3ec; padding: 0 0 32px; }
+.posterTools { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; padding: 14px var(--gutter); background: #fff; border-bottom: 1px solid var(--rule); margin-bottom: 24px; }
+.posterTools .hint { flex-basis: 100%; margin: 0; }
+.posterSheet { margin: 0 auto; background: #fff; box-shadow: var(--shadow); max-width: calc(100vw - 32px); }
+.posterSheet svg { display: block; width: 100%; height: auto; }
+@media print {
+  .noPrint { display: none !important; }
+  .poster { background: #fff; padding: 0; min-height: 0; }
+  .posterSheet { margin: 0; box-shadow: none; max-width: none; }
+  .posterSheet svg { width: 100%; height: 100%; }
+}
+.printFrame { position: fixed; left: -10000px; top: 0; width: 800px; height: 600px; border: 0; }
+
+/* Espace équipe : dépôt par QR code (réglages, affiche) et fichiers d'une commande */
+.tag.wait { background: #fff4d6; color: #7a5600; }
+.tag.qr { background: var(--blue-soft); color: var(--blue); font-size: .72rem; padding: 1px 8px; }
+.depotAdmin { display: grid; gap: 20px; }
+.depotQr { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 24px; align-items: start; }
+.depotQrCode svg { width: 100%; height: auto; border: 1px solid var(--rule); border-radius: 12px; }
+.depotQrInfo p { margin: 0 0 10px; }
+.posterPick { display: grid; grid-template-columns: minmax(160px, 260px) minmax(0, 1fr); gap: 24px; align-items: start; }
+.posterThumb { background: #fff; box-shadow: var(--shadow); border-radius: 4px; overflow: hidden; }
+.posterThumb svg { width: 100%; height: 100%; display: block; }
+.posterActions { display: grid; gap: 14px; }
+.catEditor { display: grid; gap: 12px; margin: 12px 0; }
+.catCard { border: 1px solid var(--rule); border-radius: 12px; padding: 12px; display: grid; gap: 8px; margin: 0; background: #fff; }
+.catCard.off { background: var(--plate); opacity: .8; }
+.catHead { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto auto; gap: 8px; align-items: center; }
+.catHead input { font-weight: 600; }
+.fieldEdit { display: grid; grid-template-columns: minmax(0, 1.1fr) 150px minmax(0, 1.6fr) auto auto; gap: 8px; align-items: center; padding-left: 14px; border-left: 2px solid var(--rule); }
+.stickySave { position: sticky; bottom: 0; display: flex; gap: 10px; padding: 12px 0; background: linear-gradient(transparent, var(--plate) 30%); }
+.specList { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; }
+.specList dt { color: var(--muted); font-weight: 600; }
+.specList dd { margin: 0; overflow-wrap: anywhere; }
+.specRows { display: grid; gap: 8px; }
+.specRow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; gap: 8px; }
+.orderFiles { gap: 10px; }
+.orderFileList { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.orderFileList li { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--rule); border-radius: 10px; background: #fff; }
+.orderFileName { display: grid; min-width: 0; }
+.orderFileName strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.orderFileName small { color: var(--muted); }
+.orderFileActions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.viewerSheet { position: fixed; inset: 0; z-index: 60; background: rgba(15, 27, 61, .7); display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.viewerBar { display: flex; align-items: center; gap: 8px; padding: 10px 16px; background: #fff; }
+.viewerBar strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewerFrame { width: 100%; height: 100%; border: 0; background: #525659; }
+.viewerImage { display: grid; place-items: center; padding: 16px; overflow: auto; }
+.viewerImage img { max-width: 100%; max-height: calc(100vh - 100px); object-fit: contain; background: #fff; }
+@media (max-width: 760px) {
+  .depotQr, .posterPick { grid-template-columns: 1fr; }
+  .depotQrCode { max-width: 220px; }
+  .fieldEdit { grid-template-columns: 1fr 1fr; padding-left: 8px; }
+  .orderFileList li { grid-template-columns: auto auto minmax(0, 1fr); }
+  .orderFileActions { grid-column: 1 / -1; justify-content: flex-start; }
+  .specList { grid-template-columns: 1fr; }
+  .specList dd { margin-bottom: 6px; }
+}
+.formGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; align-items: end; }
+@page affiche-a4 { size: 210mm 297mm; margin: 0; }
+@page affiche-a5 { size: 148mm 210mm; margin: 0; }
+@page affiche-carre { size: 200mm 200mm; margin: 0; }
+@page affiche-perso { margin: 0; }
+.posterSheet.page-a4 { page: affiche-a4; }
+.posterSheet.page-a5 { page: affiche-a5; }
+.posterSheet.page-carre { page: affiche-carre; }
+.posterSheet.page-perso { page: affiche-perso; }

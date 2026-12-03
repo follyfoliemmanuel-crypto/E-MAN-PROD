@@ -45,7 +45,7 @@ function alignmentPositions(ver) {
  * @returns {boolean[][]} matrice (true = module noir)
  */
 export function qrMatrix(text) {
-  const bytes = [...Buffer.from(text, 'utf8')];
+  const bytes = [...new TextEncoder().encode(text)]; // navigateur et serveur
   let ver = 1;
   for (; ver <= 15; ver++) if (4 + (ver < 10 ? 8 : 16) + bytes.length * 8 <= dataCodewords(ver) * 8) break;
   if (ver > 15) throw new Error('Texte trop long pour le QR code.');

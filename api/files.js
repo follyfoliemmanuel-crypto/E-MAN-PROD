@@ -66,7 +66,7 @@ export default handler({
 
   async GET(req, res) {
     const q = readQuery(req, {
-      limits: Q.flag, cron: Q.oneOf(['cleanup']), id: Q.id('Fichier'), inline: Q.flag, direct: Q.flag, info: Q.flag, stream: Q.flag, preview: Q.flag,
+      limits: Q.flag, cron: Q.oneOf(['cleanup']), id: Q.id('Fichier'), inline: Q.flag, direct: Q.flag, info: Q.flag, stream: Q.flag, preview: Q.flag, view: Q.flag,
       // Lien du stockage local de développement (signé par le serveur).
       local: Q.oneOf(['get', 'put']), key: Q.text(200), type: Q.text(120), size: Q.text(15), name: Q.text(255), exp: Q.text(15), sig: Q.text(64),
     });
@@ -78,10 +78,13 @@ export default handler({
       const secret = process.env.CRON_SECRET;
       const given = String(req.headers.authorization || '');
       if (!secret || given.length !== secret.length + 7 || !timingSafeEqual(Buffer.from(given), Buffer.from(`Bearer ${secret}`))) throw new HttpError(404, 'Adresse inconnue.');
+      // Dépôts par QR code : fichiers des commandes terminées effacés après le délai choisi.
+      const { purgeExpired } = await import('./_lib/services/depot.js');
+      const depot = await purgeExpired().catch((err) => { logError('depot.purge_failed', err); return { error: true }; });
       const cleaned = await files.cleanupPending({ id: null, role: 'system', permissions: [] });
       // Durée de conservation (3 ans) : anonymise les demandes sans suite, sans rien supprimer.
       const retention = await applyRetention().catch((err) => { logError('retention.failed', err); return { error: true }; });
-      return send(res, 200, { ...cleaned, retention });
+      return send(res, 200, { ...cleaned, retention, depot });
     }
     if (q.local === 'get') {
       // Lecture directe : seulement pour le stockage local de développement (jamais sur Vercel).
@@ -125,6 +128,19 @@ export default handler({
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
       return res.end(req.method === 'HEAD' ? undefined : data.subarray(start, end + 1));
+    }
+    if (q.view === '1' && q.id) {
+      // Aperçu et impression dans l'espace (PDF, images jusqu'à 4 Mo) : le document passe par le
+      // site, après contrôle des droits, pour que le navigateur puisse l'imprimer directement.
+      const v = await files.readForView(actorOf(await requireUser(req)), q.id);
+      res.statusCode = 200;
+      res.setHeader('Content-Type', v.mime);
+      res.setHeader('Content-Length', String(v.data.length));
+      res.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(v.name.slice(0, 200))}`);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+      return res.end(v.data);
     }
     if (q.preview === '1') {
       // Aperçu allégé d'une image (messagerie) ; sinon, repli sur l'image d'origine ci-dessous.

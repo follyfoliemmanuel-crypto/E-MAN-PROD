@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   MessageCircle, Search, Plus, LayoutDashboard, FileText, Package, GraduationCap, FolderOpen, Bell, LifeBuoy, UserRound, ShieldCheck,
-  Users, ClipboardList, Images, Layers, Image as ImageIcon, PenLine, UserCog, LogOut, Menu, Megaphone, Settings2, MessagesSquare, ListChecks,
+  Users, ClipboardList, Images, Layers, Image as ImageIcon, PenLine, UserCog, LogOut, Menu, Megaphone, Settings2, MessagesSquare, ListChecks, QrCode,
 } from 'lucide-react';
 import { ClientMessaging, ChatInbox } from './space/chat.jsx';
 import { MfaPanel, MfaGate } from './space/mfa.jsx';
@@ -14,6 +14,7 @@ import { useCatalog } from '../lib/catalog.jsx';
 import { Avatar } from '../components/Avatar.jsx';
 import { CoursesAdmin, GalleryAdmin, PrestationsAdmin } from './admin.jsx';
 import { QuotesPanel, OrdersPanel, ProfilePanel } from './requests.jsx';
+import { DepotAdmin } from './space/depotAdmin.jsx';
 import { SecurityPanel, TeamPanel } from './security.jsx';
 import { PushSettings } from './space/push.jsx';
 import { ClientHome, QuoteRequestForm, OrderRequestForm, MyTrainings, MyDocuments, NotificationsSection, SupportSection, AvatarEditor, EmailPrefs } from './space/client.jsx';
@@ -44,7 +45,8 @@ const CLIENT_SECTIONS = [
 ];
 const TEAM_SECTIONS = [
   ['tableau', 'Tableau de bord', LayoutDashboard, null], ['clients', 'Gestion des clients', Users, 'clients'], ['messagerie', 'Messagerie', MessagesSquare, 'support'],
-  ['devis', 'Gestion des devis', FileText, 'quotes'], ['commandes', 'Gestion des commandes', Package, 'orders'], ['notifications', 'Notifications', Bell, null],
+  ['devis', 'Gestion des devis', FileText, 'quotes'], ['commandes', 'Gestion des commandes', Package, 'orders'], ['depot', 'Dépôt par QR code', QrCode, 'admin'],
+  ['notifications', 'Notifications', Bell, null],
   ['profil', 'Profil administrateur', UserRound, null], ['parametres', 'Paramètres', ShieldCheck, null],
   ['inscriptions', 'Inscriptions', ClipboardList, 'trainings', 'Gestion du site'], ['formations', 'Formations', GraduationCap, 'trainings', 'Gestion du site'],
   ['realisations', 'Réalisations', Images, 'content', 'Gestion du site'], ['prestations', 'Prestations', Layers, 'content', 'Gestion du site'],
@@ -207,6 +209,8 @@ function Section({ section, params, user, setUser, notify, go, can, isAdmin, isC
     case 'formations':
       return isClient ? <MyTrainings notify={notify} params={params} go={(s) => (s === 'catalogue' ? navigate('/formations') : go(s))} />
         : <><SectionHead title="Formations" lead="Créer, modifier, archiver ; tarifs, durées, dates, places et apprenants." /><CoursesAdmin notify={notify} /></>;
+    case 'depot':
+      return <><SectionHead title="Dépôt par QR code" lead="Les clients envoient leurs fichiers sans compte, en scannant le QR code ou en saisissant le lien. Les dépôts arrivent dans Gestion des commandes." /><DepotAdmin notify={notify} /></>;
     case 'inscriptions': return <Registrations notify={notify} />;
     case 'documents': return <MyDocuments />;
     case 'notifications': return <><NotificationsSection go={go} onRead={refreshUnread} /><PushSettings notify={notify} team={!isClient} /></>;

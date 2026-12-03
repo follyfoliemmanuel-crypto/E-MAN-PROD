@@ -49,6 +49,16 @@ export const ROUTES = {
     description: 'Votre espace E-MAN PROD : suivez vos demandes de devis, vos commandes, vos formations, vos factures et vos documents.',
     noindex: true,
   },
+  '/depot': {
+    title: 'Envoyer vos fichiers | E-MAN PROD',
+    description: 'Envoyez vos documents à E-MAN PROD en quelques secondes, sans compte : impression, photocopie, bâche, flyers, affiches, cartes de visite.',
+    noindex: true,
+  },
+  '/depot/affiche': {
+    title: 'Affiche du QR code | E-MAN PROD',
+    description: 'Support imprimable du QR code de dépôt de fichiers E-MAN PROD.',
+    noindex: true,
+  },
   '/mentions-legales': {
     title: 'Mentions légales | E-MAN PROD',
     description: 'Mentions légales du site E-MAN PROD : éditeur, siège au Nouveau Marché de Baguida (Lomé, Togo), hébergement, propriété intellectuelle et contact.',

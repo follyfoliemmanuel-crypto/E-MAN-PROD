@@ -11,21 +11,35 @@ const ORDER_COLS = `o.id, o.number, o.quote_id, o.user_id, o.customer_name, o.cu
   o.delivered_at, o.cancelled_at, o.created_at, o.updated_at,
   o.client_note, to_char(o.wanted_on, 'YYYY-MM-DD') as wanted_on, o.confirmed_at, o.origin,
   (select number from quotes where id = o.quote_id) as quote_number`;
-const ADMIN_COLS = `${ORDER_COLS}, o.admin_note, o.assigned_to, (select full_name from users where id = o.assigned_to) as assigned_name`;
+const ADMIN_COLS = `${ORDER_COLS}, o.admin_note, o.assigned_to, (select full_name from users where id = o.assigned_to) as assigned_name,
+  o.request_details, o.work_specs, o.files_expire_at, o.files_purged_at`;
 
 export const TRANSITIONS = {
   en_attente: ['confirmee', 'annulee'],
   confirmee: ['en_production', 'annulee'],
   en_production: ['terminee', 'annulee'],
   terminee: ['livree', 'en_production'],
+  en_suspens: ['confirmee', 'en_production', 'annulee'],
   livree: [],
   annulee: [],
 };
+// Dépôt public (QR code) : la secrétaire peut mettre la demande « en attente » de précisions du
+// client à tout moment du traitement, puis la reprendre.
+const DEPOT_TRANSITIONS = {
+  en_attente: ['confirmee', 'en_suspens', 'annulee'],
+  confirmee: ['en_production', 'en_suspens', 'terminee', 'annulee'],
+  en_production: ['terminee', 'en_suspens', 'annulee'],
+  en_suspens: ['confirmee', 'en_production', 'annulee'],
+  terminee: ['livree', 'en_production'],
+  livree: [],
+  annulee: [],
+};
+export const transitionsFor = (o) => (o.origin === 'depot' ? DEPOT_TRANSITIONS : TRANSITIONS)[o.status] || [];
 export const STATUS_LABELS = {
-  en_attente: 'En attente de confirmation', confirmee: 'Confirmée', en_production: 'En production', terminee: 'Terminée (prête)', livree: 'Livrée', annulee: 'Annulée',
+  en_attente: 'En attente de confirmation', confirmee: 'Confirmée', en_production: 'En production', en_suspens: 'En attente de précisions', terminee: 'Terminée (prête)', livree: 'Livrée', annulee: 'Annulée',
 };
 /** Lignes et prix modifiables jusqu'à la fin de la production. */
-const EDITABLE = ['en_attente', 'confirmee', 'en_production'];
+const EDITABLE = ['en_attente', 'confirmee', 'en_production', 'en_suspens'];
 
 const ITEMS_RECORDSET = `jsonb_to_recordset($2::jsonb) as x(service_slug text, label text, description text,
   quantity numeric, unit text, unit_price_fcfa bigint, sort int)`;
@@ -121,7 +135,7 @@ export async function announceOrder(actor, id) {
   });
 }
 
-export async function listOrders(actor, { status = null, search = null, userId = null, assigned = null, limit = 200 } = {}) {
+export async function listOrders(actor, { status = null, search = null, userId = null, assigned = null, origin = null, limit = 200 } = {}) {
   const admin = isTeam(actor, 'orders');
   const where = [];
   const params = [];
@@ -136,6 +150,10 @@ export async function listOrders(actor, { status = null, search = null, userId =
     params.push(status);
     where.push(`o.status = $${params.length}`);
   }
+  if (origin && admin) {
+    params.push(origin);
+    where.push(`o.origin = $${params.length}`);
+  }
   if (assigned && admin) {
     params.push(assigned === 'me' ? actor.id : assigned);
     where.push(`o.assigned_to = $${params.length}`);
@@ -147,7 +165,8 @@ export async function listOrders(actor, { status = null, search = null, userId =
   params.push(limit);
   return query(
     `select ${admin ? ADMIN_COLS : ORDER_COLS},
-            (select string_agg(label, ', ' order by sort) from order_items where order_id = o.id) as summary
+            (select string_agg(label, ', ' order by sort) from order_items where order_id = o.id) as summary,
+            (select count(*)::int from uploaded_files f where f.order_id = o.id and f.status = 'ready') as files_count
        from orders o ${where.length ? 'where ' + where.join(' and ') : ''}
       order by o.created_at desc limit $${params.length}`,
     params,
@@ -169,7 +188,8 @@ export async function getOrder(actor, id) {
     filesOf('order', id),
     historyOf('order', id, { forClient: !admin }),
   ]);
-  return { ...o, items, files, history, allowed: admin ? TRANSITIONS[o.status] : [], can_cancel: !admin && o.status === 'en_attente' };
+  if (!admin) { delete o.request_details; delete o.work_specs; }
+  return { ...o, items, files, history, allowed: admin ? transitionsFor(o) : [], can_cancel: !admin && o.status === 'en_attente' && o.origin !== 'depot' };
 }
 
 /** Mise à jour par l'administration. Chaque modification est inscrite dans l'historique. */
@@ -178,7 +198,7 @@ export async function updateOrder(actor, id, patch) {
   const changes = {};
 
   if ('status' in patch && patch.status !== o.status) {
-    if (!TRANSITIONS[o.status].includes(patch.status)) {
+    if (!transitionsFor(o).includes(patch.status)) {
       throw new HttpError(409, `Impossible de passer de « ${STATUS_LABELS[o.status]} » à « ${STATUS_LABELS[patch.status]} ».`);
     }
   }
@@ -222,8 +242,29 @@ export async function updateOrder(actor, id, patch) {
     changes.assigned = { from: o.assigned_to, to: patch.assigned_to };
   }
   if ('discount_fcfa' in patch) set('discount_fcfa', patch.discount_fcfa ?? 0);
+  // Caractéristiques complétées par l'équipe (dépôt public) : ce que le client a envoyé
+  // (request_details) n'est jamais modifié ; chaque changement est inscrit dans l'historique.
+  if ('work_specs' in patch) {
+    const next = patch.work_specs || {};
+    const prev = o.work_specs || {};
+    const diff = {};
+    for (const k of new Set([...Object.keys(prev), ...Object.keys(next)])) if ((prev[k] ?? '') !== (next[k] ?? '')) diff[k] = { from: prev[k] ?? null, to: next[k] ?? null };
+    if (Object.keys(diff).length) {
+      params.push(JSON.stringify(next));
+      sets.push(`work_specs = $${params.length}::jsonb`);
+      changes.specs = diff;
+    }
+  }
   if ('status' in patch && patch.status !== o.status) {
     set('status', patch.status);
+    // Dépôt : fichiers conservés N jours après la fin (terminée, livrée, annulée) ; remis à
+    // zéro si la commande repart en production. Jamais d'effacement d'une commande en cours.
+    if (o.origin === 'depot') {
+      const { retentionFor } = await import('./depot.js');
+      const days = await retentionFor(patch.status);
+      if (days) { params.push(String(days)); sets.push(`files_expire_at = coalesce(files_expire_at, now() + ($${params.length} || ' days')::interval)`); }
+      else sets.push('files_expire_at = null');
+    }
     if (patch.status === 'livree') sets.push('delivered_at = now()');
     if (patch.status === 'annulee') sets.push('cancelled_at = now()');
     if (o.status === 'en_attente' && patch.status === 'confirmee') sets.push('confirmed_at = now()');
@@ -256,6 +297,7 @@ export async function updateOrder(actor, id, patch) {
   if (after.total_fcfa !== o.total_fcfa) changes.total = { from: o.total_fcfa, to: after.total_fcfa };
   if ('due_on' in patch && patch.due_on !== o.due_on) changes.due_on = { from: o.due_on, to: patch.due_on };
   if ('admin_note' in patch) changes.note = true;
+  if (changes.specs) { await logActivity(actor, 'order.specs_updated', 'order', id, changes.specs); delete changes.specs; }
 
   if (changes.status) {
     await logActivity(actor, 'order.status_changed', 'order', id, changes.status);

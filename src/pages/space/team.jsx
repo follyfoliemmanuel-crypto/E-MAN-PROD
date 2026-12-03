@@ -5,16 +5,13 @@ import React, { useState } from 'react';
 import { useLive } from '../../lib/live.js';
 import { Plus, Trash2, Search, MessageCircle } from 'lucide-react';
 import { useCatalog } from '../../lib/catalog.jsx';
-import { DEMO, space, manage, fetchCatalog, security, formatAmount, formatDate, QUOTE_LABELS, ORDER_LABELS } from '../../lib/api.js';
+import { DEMO, space, manage, fetchCatalog, security, formatAmount, formatDate, QUOTE_LABELS, ORDER_LABELS, PERMISSION_LABELS, ORDER_TEAM_PRESET, togglePermission } from '../../lib/api.js';
 import { useLoad, Loading, ErrorBox, EmptyState, SectionHead, StatCard, MonthChart, BarList, useConfirm } from './ui.jsx';
 import { SupportThread } from './client.jsx';
 import { ShareSite } from './share.jsx';
 
 const fmt = (n) => Number(n || 0).toLocaleString('fr-FR');
 const TYPES = { particulier: 'Particulier', entreprise: 'Entreprise', association: 'Association', etablissement: 'Établissement' };
-const PERMISSION_LABELS = {
-  quotes: 'Devis', orders: 'Commandes', trainings: 'Formations et inscriptions', content: 'Contenu du site', clients: 'Fiches clients', support: 'Assistance',
-};
 
 // ---------------------------------------------------------------------------
 // Tableau de bord
@@ -414,7 +411,7 @@ export function StaffInvite({ notify, onDone }) {
   const [f, setF] = useState({ first_name: '', last_name: '', email: '', permissions: [] });
   const [link, setLink] = useState(null);
   const [busy, setBusy] = useState(false);
-  const toggle = (p) => setF((x) => ({ ...x, permissions: x.permissions.includes(p) ? x.permissions.filter((y) => y !== p) : [...x.permissions, p] }));
+  const toggle = (p) => setF((x) => ({ ...x, permissions: togglePermission(x.permissions, p) }));
   return (
     <form className="spaceBlock spaceForm" onSubmit={async (e) => {
       e.preventDefault();
@@ -439,6 +436,7 @@ export function StaffInvite({ notify, onDone }) {
         <label className="field"><span className="fieldLabel">E-mail</span><input required type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></label>
       </div>
       <fieldset className="permList"><legend>Droits accordés</legend>
+        <button type="button" className="linkBtn" onClick={() => setF((x) => ({ ...x, permissions: [...new Set([...x.permissions, ...ORDER_TEAM_PRESET])] }))}>Cocher l’ensemble « gestion des commandes » (sans annulation)</button>
         {Object.entries(PERMISSION_LABELS).map(([k, v]) => <label key={k} className="check"><input type="checkbox" checked={f.permissions.includes(k)} onChange={() => toggle(k)} /> {v}</label>)}
       </fieldset>
       <button className="btn btnPrimary btnSmall" disabled={busy || !f.permissions.length}>{busy ? 'Création…' : 'Créer le compte'}</button>

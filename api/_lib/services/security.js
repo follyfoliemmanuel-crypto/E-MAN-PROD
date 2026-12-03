@@ -2,11 +2,19 @@
 // Seul un administrateur change un rôle ; jamais le navigateur, jamais pour soi-même.
 import { query, one } from '../db.js';
 import { HttpError } from '../http.js';
-import { PERMISSIONS, logSecurity, sha256, readCookie, issueToken, maskEmail } from '../auth.js';
+import { PERMISSIONS, PERMISSION_REQUIRES, logSecurity, sha256, readCookie, issueToken, maskEmail } from '../auth.js';
 import { sendMail, mailConfigured } from '../mail.js';
 import { siteUrl } from '../http.js';
 
 const ROLES = ['client', 'staff', 'admin'];
+
+/** « Clôturer » ou « annuler » sans « Commandes » n'aurait aucun sens : refusé. */
+function checkDependencies(perms) {
+  for (const p of perms) {
+    const need = PERMISSION_REQUIRES[p];
+    if (need && !perms.includes(need)) throw new HttpError(400, `« ${PERMISSIONS[p]} » demande aussi le droit « ${PERMISSIONS[need]} ».`);
+  }
+}
 
 export async function listTeam() {
   return query(
@@ -29,6 +37,7 @@ export async function setRole(req, admin, { user_id: userId, role, permissions =
     throw new HttpError(409, 'Ce compte doit d’abord confirmer son adresse e-mail avant de rejoindre l’équipe.');
   }
   const perms = role === 'staff' ? [...new Set(permissions)].sort() : [];
+  checkDependencies(perms);
   if (role === 'staff' && !perms.length) throw new HttpError(400, 'Choisissez au moins une permission pour un membre staff.');
   await one(
     `update users set role = $2, permissions = $3::text[] where id = $1 returning id`,
@@ -114,6 +123,7 @@ export async function revokeMine(req, user, { id = null, others = false }) {
 export async function inviteStaff(req, admin, { first_name: first, last_name: last, email, permissions }) {
   const unknown = permissions.filter((p) => !PERMISSIONS[p]);
   if (unknown.length) throw new HttpError(400, `Permission inconnue : ${unknown.join(', ')}.`);
+  checkDependencies(permissions);
   if (!permissions.length) throw new HttpError(400, 'Choisissez au moins une permission.');
   if (await one('select id from users where lower(email) = $1', [email])) {
     throw new HttpError(409, 'Un compte existe déjà avec cette adresse : recherchez-le et changez son rôle.');

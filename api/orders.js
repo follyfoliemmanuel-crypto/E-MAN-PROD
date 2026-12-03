@@ -7,6 +7,10 @@
 //   GET ?members=1 collaborateurs à qui confier une commande
 //   POST {action: 'comment', id, text}   commentaire interne (équipe)
 //   PATCH {id, …}  statut, paiement, lignes, remise, date promise, collaborateur, note (équipe)
+//   GET ?presence=1                      commandes ouvertes en ce moment, et par qui (équipe « commandes »)
+//   GET ?counts=1                        badge « Commandes par QR » : dépôts non traités jamais ouverts
+//   POST {action: 'presence.open'|'presence.beat'|'presence.close', id, tab}
+//                                        suivi des ouvertures (un signal toutes les 20 s par onglet)
 // Une commande issue d'un devis se crée par POST /api/quotes {action: 'convert'}.
 //
 // Dépôt public par QR code ou lien /depot (SANS compte, voir services/depot.js) :
@@ -49,6 +53,11 @@ const patchSchema = z.object({
     .refine((o) => Object.keys(o).length <= 30, '30 caractéristiques au maximum.').optional(),
 });
 
+const presenceSchema = z.object({
+  id: s.uuid('Commande'),
+  tab: z.string().regex(/^[A-Za-z0-9_-]{8,40}$/, 'Onglet invalide.'),
+});
+
 const depotFileSchema = z.object({
   token: z.string().max(64),
   filename: z.string().min(1).max(300),
@@ -86,9 +95,15 @@ export default handler({
     const actor = actorOf(await requireUser(req));
     const f = readQuery(req, {
       id: Q.id('Commande'), pdf: Q.flag, members: Q.flag, status: Q.oneOf(s.ORDER_STATUSES), q: Q.text(100), user: Q.id('Client'),
-      origin: Q.oneOf(['depot', 'client', 'devis', 'atelier']),
+      origin: Q.oneOf(['depot', 'client', 'devis', 'atelier', 'classique']), presence: Q.flag, counts: Q.flag,
       assigned: z.string().regex(/^(me|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i, 'Filtre invalide.').optional(),
     });
+    if (f.presence || f.counts) {
+      const user = await requirePermission(req, 'orders');
+      await rateLimit(`orders-poll:${user.id}`, 600, 10, 'Trop de requêtes : patientez quelques minutes.');
+      if (f.counts) return send(res, 200, { counts: await orders.qrCounts() }, { 'Cache-Control': 'no-store' });
+      return send(res, 200, { presence: await orders.openOrders(), ttl: orders.PRESENCE_TTL }, { 'Cache-Control': 'no-store' });
+    }
     if (f.id && f.pdf) return sendPdf(res, await orderPdf(actor, f.id));
     if (f.id) return send(res, 200, { order: await orders.getOrder(actor, f.id) });
     if (f.members) {
@@ -119,6 +134,15 @@ export default handler({
       // Comme les autres réglages du site : administrateur, code Google Authenticator récent.
       assertRecentMfa(await requireAdmin(req));
       return send(res, 200, { depot: await depot.saveConfig(actor, s.parse(depotSettingsSchema, body)) });
+    }
+    if (typeof body.action === 'string' && body.action.startsWith('presence.')) {
+      const member = await requirePermission(req, 'orders');
+      await rateLimit(`order-presence:${member.id}`, 600, 10, 'Trop de signaux : patientez quelques minutes.');
+      const { id, tab } = s.parse(presenceSchema, body);
+      if (body.action === 'presence.open') return send(res, 200, { viewers: await orders.openOrder(actor, id, tab), ttl: orders.PRESENCE_TTL });
+      if (body.action === 'presence.beat') return send(res, 200, { viewers: await orders.touchOrder(actor, id, tab), ttl: orders.PRESENCE_TTL });
+      if (body.action === 'presence.close') return send(res, 200, await orders.closeOrder(actor, id, tab));
+      return send(res, 400, { error: 'Action inconnue.' });
     }
     if (body.action === 'cancel') {
       return send(res, 200, { order: await orders.cancelByClient(actor, s.parse(s.uuid('Commande'), body.id)) });

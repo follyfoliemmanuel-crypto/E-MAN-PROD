@@ -258,7 +258,12 @@ const actions = {
 
   async logout(req, res) {
     const userId = await destroySession(req, res);
-    if (userId) await logSecurity(req, 'auth.logout', { userId });
+    if (userId) {
+      await logSecurity(req, 'auth.logout', { userId });
+      // Les commandes que cette personne avait ouvertes ne le sont plus.
+      const { dropOrderPresence } = await import('../_lib/services/orders.js');
+      await dropOrderPresence(userId).catch(() => {});
+    }
     send(res, 200, { ok: true });
   },
 

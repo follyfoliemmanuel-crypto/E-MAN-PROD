@@ -45,7 +45,8 @@ const CLIENT_SECTIONS = [
 ];
 const TEAM_SECTIONS = [
   ['tableau', 'Tableau de bord', LayoutDashboard, null], ['clients', 'Gestion des clients', Users, 'clients'], ['messagerie', 'Messagerie', MessagesSquare, 'support'],
-  ['devis', 'Gestion des devis', FileText, 'quotes'], ['commandes', 'Gestion des commandes', Package, 'orders'], ['depot', 'Dépôt par QR code', QrCode, 'admin'],
+  ['devis', 'Gestion des devis', FileText, 'quotes'], ['commandes', 'Gestion des commandes', Package, 'orders'], ['commandes-qr', 'Commandes par QR', QrCode, 'orders'],
+  ['depot', 'QR code : réglages et affiche', Settings2, 'admin'],
   ['notifications', 'Notifications', Bell, null],
   ['profil', 'Profil administrateur', UserRound, null], ['parametres', 'Paramètres', ShieldCheck, null],
   ['inscriptions', 'Inscriptions', ClipboardList, 'trainings', 'Gestion du site'], ['formations', 'Formations', GraduationCap, 'trainings', 'Gestion du site'],
@@ -97,6 +98,12 @@ export default function Dashboard() {
   const [chatUnread, setChatUnread] = useState(0);
   const refreshChat = useCallback(() => { if (!user || DEMO) return; import('../lib/api.js').then(({ chatApi }) => chatApi.unread()).then((r) => setChatUnread(r.unread)).catch(() => {}); }, [user?.id]);
   useEffect(() => { refreshChat(); return onChat((e) => { if (e.type === 'chat' || e.type === 'resync') refreshChat(); }); }, [refreshChat]);
+  // Nouvelles commandes par QR (non traitées, jamais ouvertes) : badge du menu, relu à chaque
+  // notification reçue et chaque minute.
+  const [qrNew, setQrNew] = useState(0);
+  const seesOrders = !isClient && can('orders');
+  const refreshQr = useCallback(() => { if (!seesOrders || DEMO) return; import('../lib/api.js').then(({ call }) => call('/api/orders?counts=1')).then((r) => setQrNew(r.counts.new)).catch(() => {}); }, [seesOrders]);
+  useEffect(() => { refreshQr(); const t = setInterval(refreshQr, 60000); return () => clearInterval(t); }, [refreshQr, unread]);
 
   const go = useCallback((rawSection, params = {}) => {
     const section = alias(rawSection, params);
@@ -148,6 +155,7 @@ export default function Dashboard() {
                     <button type="button" className={current === key ? 'active' : ''} aria-current={current === key ? 'page' : undefined} onClick={() => go(key)}>
                       <Icon size={18} aria-hidden="true" /><span>{text}</span>
                       {key === 'notifications' && unread > 0 && <span className="badgeCount" aria-label={`${unread} non lues`}>{unread}</span>}
+                      {key === 'commandes-qr' && qrNew > 0 && <span className="badgeCount" aria-label={`${qrNew} nouvelle${qrNew > 1 ? 's' : ''} commande${qrNew > 1 ? 's' : ''} par QR`}>{qrNew}</span>}
                       {key === 'messagerie' && chatUnread > 0 && <span className="badgeCount" aria-label={`${chatUnread} message${chatUnread > 1 ? 's' : ''} non lu${chatUnread > 1 ? 's' : ''}`}>{chatUnread}</span>}
                     </button>
                   </li>
@@ -169,7 +177,7 @@ export default function Dashboard() {
             <>
               <NotifyInvite notify={notify} team={!isClient} />
               <Section key={current + JSON.stringify(loc.params)} section={current} params={loc.params} user={user} setUser={setUser} notify={notify}
-                go={go} can={can} isAdmin={isAdmin} isClient={isClient} unread={unread} refreshUnread={refreshUnread} refreshChat={refreshChat} />
+                go={go} can={can} isAdmin={isAdmin} isClient={isClient} unread={unread} refreshUnread={() => { refreshUnread(); refreshQr(); }} refreshChat={refreshChat} />
             </>
           )}
         </div>
@@ -201,16 +209,23 @@ function Section({ section, params, user, setUser, notify, go, can, isAdmin, isC
       if (creating && isClient) return <OrderRequestForm user={user} notify={notify} onCancel={() => setCreating(false)} onDone={(o) => { setCreating(false); go('commandes', { id: o.id }); }} />;
       return (
         <>
-          <SectionHead title={isClient ? 'Mes commandes' : 'Commandes'} lead={isClient ? 'Passez commande, puis suivez son avancement : en attente, confirmée, en cours, prête, livrée.' : 'Les commandes envoyées par vos clients : confirmez-les ou refusez-les, puis faites avancer leur statut.'}
+          <SectionHead title={isClient ? 'Mes commandes' : 'Commandes'} lead={isClient ? 'Passez commande, puis suivez son avancement : en attente, confirmée, en cours, prête, livrée.' : 'Les commandes classiques (espace client, devis acceptés, atelier) : confirmez-les ou refusez-les, puis faites avancer leur statut. Les dépôts par QR code sont dans « Commandes par QR ».'}
             actions={isClient && <button type="button" className="btn btnPrimary btnSmall" onClick={() => setCreating(true)}><Plus size={16} aria-hidden="true" /> Passer une commande</button>} />
-          <OrdersPanel isAdmin={can('orders')} notify={notify} search="" initialId={params.id || null} onChanged={refreshUnread} />
+          <OrdersPanel isAdmin={can('orders')} notify={notify} search="" initialId={params.id || null} onChanged={refreshUnread} scope={isClient ? null : 'classic'} />
+        </>
+      );
+    case 'commandes-qr':
+      return (
+        <>
+          <SectionHead title="Commandes par QR" lead="Les fichiers envoyés par QR code ou par le lien direct, sans compte. Une commande ouverte par un membre l’est pour tous ; elle reste à traiter tant que son statut n’a pas changé." />
+          <OrdersPanel isAdmin={can('orders')} notify={notify} initialId={params.id || null} onChanged={refreshUnread} scope="qr" />
         </>
       );
     case 'formations':
       return isClient ? <MyTrainings notify={notify} params={params} go={(s) => (s === 'catalogue' ? navigate('/formations') : go(s))} />
         : <><SectionHead title="Formations" lead="Créer, modifier, archiver ; tarifs, durées, dates, places et apprenants." /><CoursesAdmin notify={notify} /></>;
     case 'depot':
-      return <><SectionHead title="Dépôt par QR code" lead="Les clients envoient leurs fichiers sans compte, en scannant le QR code ou en saisissant le lien. Les dépôts arrivent dans Gestion des commandes." /><DepotAdmin notify={notify} /></>;
+      return <><SectionHead title="QR code : réglages et affiche" lead="Les clients envoient leurs fichiers sans compte, en scannant le QR code ou en saisissant le lien. Les dépôts arrivent dans « Commandes par QR »." /><DepotAdmin notify={notify} /></>;
     case 'inscriptions': return <Registrations notify={notify} />;
     case 'documents': return <MyDocuments />;
     case 'notifications': return <><NotificationsSection go={go} onRead={refreshUnread} /><PushSettings notify={notify} team={!isClient} /></>;

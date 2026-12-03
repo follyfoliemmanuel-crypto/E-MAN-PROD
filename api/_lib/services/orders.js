@@ -12,7 +12,8 @@ const ORDER_COLS = `o.id, o.number, o.quote_id, o.user_id, o.customer_name, o.cu
   o.client_note, to_char(o.wanted_on, 'YYYY-MM-DD') as wanted_on, o.confirmed_at, o.origin,
   (select number from quotes where id = o.quote_id) as quote_number`;
 const ADMIN_COLS = `${ORDER_COLS}, o.admin_note, o.assigned_to, (select full_name from users where id = o.assigned_to) as assigned_name,
-  o.request_details, o.work_specs, o.files_expire_at, o.files_purged_at`;
+  o.request_details, o.work_specs, o.files_expire_at, o.files_purged_at,
+  o.last_opened_at, o.first_opened_at, o.last_opened_by, (select full_name from users where id = o.last_opened_by) as last_opened_name`;
 
 export const TRANSITIONS = {
   en_attente: ['confirmee', 'annulee'],
@@ -35,6 +36,16 @@ const DEPOT_TRANSITIONS = {
   annulee: [],
 };
 export const transitionsFor = (o) => (o.origin === 'depot' ? DEPOT_TRANSITIONS : TRANSITIONS)[o.status] || [];
+/**
+ * Droit nécessaire pour passer à un statut. Clôturer (terminée, livrée) et annuler ou refuser
+ * sont des droits distincts de « Commandes » ; l'administrateur les a tous.
+ */
+export const STATUS_PERMISSION = { terminee: 'orders_close', livree: 'orders_close', annulee: 'orders_cancel' };
+const mayMoveTo = (actor, to) => !STATUS_PERMISSION[to] || isTeam(actor, STATUS_PERMISSION[to]);
+/** Transitions proposées à cette personne : celles du circuit, limitées à ses droits. */
+export const allowedFor = (actor, o) => transitionsFor(o).filter((to) => mayMoveTo(actor, to));
+/** Étape de traitement (vue d'ensemble), distincte de l'ouverture : ouvrir ne traite jamais. */
+export const STAGE_OF = { en_attente: 'non_traitee', confirmee: 'en_cours', en_production: 'en_cours', en_suspens: 'en_cours', terminee: 'traitee', livree: 'traitee', annulee: 'annulee' };
 export const STATUS_LABELS = {
   en_attente: 'En attente de confirmation', confirmee: 'Confirmée', en_production: 'En production', en_suspens: 'En attente de précisions', terminee: 'Terminée (prête)', livree: 'Livrée', annulee: 'Annulée',
 };
@@ -150,7 +161,8 @@ export async function listOrders(actor, { status = null, search = null, userId =
     params.push(status);
     where.push(`o.status = $${params.length}`);
   }
-  if (origin && admin) {
+  if (origin === 'classique' && admin) where.push(`o.origin <> 'depot'`);
+  else if (origin && admin) {
     params.push(origin);
     where.push(`o.origin = $${params.length}`);
   }
@@ -160,7 +172,7 @@ export async function listOrders(actor, { status = null, search = null, userId =
   }
   if (search && admin) {
     params.push(`%${search.toLowerCase()}%`);
-    where.push(`lower(o.number || ' ' || o.customer_name || ' ' || o.customer_phone) like $${params.length}`);
+    where.push(`lower(o.number || ' ' || o.customer_name || ' ' || coalesce(o.customer_phone, '') || ' ' || coalesce(o.request_details->>'message', '')) like $${params.length}`);
   }
   params.push(limit);
   return query(
@@ -188,8 +200,22 @@ export async function getOrder(actor, id) {
     filesOf('order', id),
     historyOf('order', id, { forClient: !admin }),
   ]);
-  if (!admin) { delete o.request_details; delete o.work_specs; }
-  return { ...o, items, files, history, allowed: admin ? transitionsFor(o) : [], can_cancel: !admin && o.status === 'en_attente' && o.origin !== 'depot' };
+  if (!admin) {
+    delete o.request_details; delete o.work_specs;
+    delete o.last_opened_at; delete o.first_opened_at; delete o.last_opened_by; delete o.last_opened_name;
+  }
+  // Équipe « commandes » : ce qu'il faut savoir du client pour traiter la commande (sans la fiche
+  // complète, réservée au droit « Fiches clients »).
+  const customer = admin && o.user_id ? await one(
+    `select u.full_name, u.email, u.phone, p.company_name, p.city, p.whatsapp, p.client_type,
+            (select count(*)::int from orders x where x.user_id = u.id) as orders_count
+       from users u left join client_profiles p on p.user_id = u.id where u.id = $1`, [o.user_id]).catch(() => null) : null;
+  return {
+    ...o, items, files, history, customer,
+    allowed: admin ? allowedFor(actor, o) : [],
+    stage: STAGE_OF[o.status],
+    can_cancel: !admin && o.status === 'en_attente' && o.origin !== 'depot',
+  };
 }
 
 /** Mise à jour par l'administration. Chaque modification est inscrite dans l'historique. */
@@ -200,6 +226,11 @@ export async function updateOrder(actor, id, patch) {
   if ('status' in patch && patch.status !== o.status) {
     if (!transitionsFor(o).includes(patch.status)) {
       throw new HttpError(409, `Impossible de passer de « ${STATUS_LABELS[o.status]} » à « ${STATUS_LABELS[patch.status]} ».`);
+    }
+    if (!mayMoveTo(actor, patch.status)) {
+      throw new HttpError(403, patch.status === 'annulee'
+        ? 'Annuler ou refuser une commande demande un droit que votre compte n’a pas. Demandez à un administrateur.'
+        : 'Clôturer une commande (terminée, livrée) demande un droit que votre compte n’a pas. Demandez à un administrateur.');
     }
   }
   if (('items' in patch || 'discount_fcfa' in patch) && !EDITABLE.includes(o.status)) {
@@ -346,4 +377,98 @@ export async function addComment(actor, id, text) {
 /** Collaborateurs à qui une commande peut être confiée. */
 export async function assignableMembers() {
   return query(`select id, full_name, role from users where disabled_at is null and (role = 'admin' or (role = 'staff' and 'orders' = any(permissions))) order by full_name`);
+}
+
+// ---------------------------------------------------------------------------------------
+// Suivi des ouvertures : qui a une commande ouverte en ce moment (tous les membres le voient).
+// Une ligne par membre et par onglet, rafraîchie par l'onglet toutes les 20 s. Sans signal depuis
+// PRESENCE_TTL secondes, elle ne compte plus : onglet fermé brutalement, réseau coupé, session
+// expirée. La fermeture normale et la déconnexion la retirent tout de suite.
+// L'ouverture n'est JAMAIS un statut : elle ne modifie pas l'avancement de la commande.
+export const PRESENCE_TTL = 90;
+const LIVE_VIEW = `seen_at > now() - make_interval(secs => ${PRESENCE_TTL})`;
+
+/** Membres qui ont cette commande ouverte en ce moment. */
+export async function viewersOf(orderId) {
+  return query(
+    `select p.user_id, u.full_name, min(p.opened_at) as since
+       from order_presence p join users u on u.id = p.user_id
+      where p.order_id = $1 and p.${LIVE_VIEW} and u.disabled_at is null
+      group by p.user_id, u.full_name order by since`,
+    [orderId],
+  );
+}
+
+/** Toutes les commandes ouvertes en ce moment (listes « Commandes » et « Commandes par QR »). */
+export async function openOrders() {
+  if (Math.random() < 0.05) await query(`delete from order_presence where seen_at < now() - interval '1 day' returning order_id`);
+  return query(
+    `select p.order_id, p.user_id, u.full_name, min(p.opened_at) as since
+       from order_presence p join users u on u.id = p.user_id
+      where p.${LIVE_VIEW} and u.disabled_at is null
+      group by p.order_id, p.user_id, u.full_name order by since limit 500`,
+  );
+}
+
+/**
+ * Un membre ouvre la commande dans un onglet. La commande garde la trace de la dernière ouverture
+ * (membre, date) ; l'historique note l'ouverture une fois par membre et par demi-heure.
+ */
+export async function openOrder(actor, id, tab) {
+  const o = await loadOrder(actor, id);
+  if (!isTeam(actor, 'orders')) throw new HttpError(404, 'Commande introuvable.');
+  await query(
+    `insert into order_presence (order_id, user_id, tab_id) values ($1, $2, $3)
+     on conflict (order_id, user_id, tab_id) do update set seen_at = now() returning order_id`,
+    [id, actor.id, tab],
+  );
+  const recent = await one(
+    `select 1 as ok from activity_logs where entity_type = 'order' and entity_id = $1 and actor_id = $2
+        and action = 'order.opened' and created_at > now() - interval '30 minutes' limit 1`,
+    [String(id), actor.id],
+  );
+  await query(
+    `update orders set last_opened_by = $2, last_opened_at = now(), first_opened_at = coalesce(first_opened_at, now()) where id = $1 returning id`,
+    [id, actor.id],
+  );
+  if (!recent) await logActivity(actor, 'order.opened', 'order', id, { number: o.number });
+  return viewersOf(id);
+}
+
+/** Signal régulier de l'onglet : la commande reste « ouverte » tant qu'il arrive. */
+export async function touchOrder(actor, id, tab) {
+  const r = await query(
+    `update order_presence set seen_at = now() where order_id = $1 and user_id = $2 and tab_id = $3 returning order_id`,
+    [id, actor.id, tab],
+  );
+  if (!r.length) {
+    // Signal perdu (mise en veille, coupure) puis revenu : la présence reprend, sans nouvelle trace.
+    await loadOrder(actor, id);
+    await query(
+      `insert into order_presence (order_id, user_id, tab_id) values ($1, $2, $3)
+       on conflict (order_id, user_id, tab_id) do update set seen_at = now() returning order_id`,
+      [id, actor.id, tab],
+    );
+  }
+  return viewersOf(id);
+}
+
+/** Fermeture de la commande (ou de l'onglet) : la présence est retirée aussitôt. */
+export async function closeOrder(actor, id, tab) {
+  await query('delete from order_presence where order_id = $1 and user_id = $2 and tab_id = $3 returning order_id', [id, actor.id, tab]);
+  return { ok: true };
+}
+
+/** Déconnexion : plus aucune commande n'apparaît ouverte par cette personne. */
+export async function dropOrderPresence(userId) {
+  await query('delete from order_presence where user_id = $1 returning order_id', [userId]);
+}
+
+/** Badge du menu « Commandes par QR » : dépôts non traités que personne n'a encore ouverts. */
+export async function qrCounts() {
+  return one(
+    `select count(*) filter (where status = 'en_attente' and last_opened_at is null)::int as new,
+            count(*) filter (where status = 'en_attente')::int as to_process
+       from orders where origin = 'depot'`,
+  );
 }

@@ -289,6 +289,9 @@ export async function canRead(actor, f) {
   if (f.visibility === 'public') return true;
   if (!actor?.id) return false;
   if (f.owner_id === actor.id || (await teamOf(actor, f))) return true;
+  // Équipe « commandes » : fichiers du devis d'origine d'une commande, en lecture seulement
+  // (la suppression reste réservée à l'équipe « devis », voir deleteFile).
+  if (f.quote_id && isTeam(actor, 'orders') && (await one('select 1 as ok from orders where quote_id = $1 limit 1', [f.quote_id]))) return true;
   if (f.quote_id) return Boolean(await one('select 1 from quotes where id = $1 and user_id = $2', [f.quote_id, actor.id]));
   if (f.order_id) return Boolean(await one('select 1 from orders where id = $1 and user_id = $2', [f.order_id, actor.id]));
   if (f.enrollment_id) return Boolean(await one('select 1 from enrollments where id = $1 and user_id = $2', [f.enrollment_id, actor.id]));

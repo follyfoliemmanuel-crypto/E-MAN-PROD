@@ -23,6 +23,30 @@ export const DEPOT_LABELS = {
 export const CLIENT_ORDER_LABELS = {
   en_attente: 'En attente de confirmation', confirmee: 'Confirmée', en_production: 'En cours', en_suspens: 'En attente de précisions', terminee: 'Prête', livree: 'Livrée', annulee: 'Annulée',
 };
+/**
+ * Droits qu'un administrateur accorde à un membre de l'équipe (mêmes clés que le serveur,
+ * api/_lib/auth.js : c'est lui qui les vérifie à chaque requête).
+ */
+export const PERMISSION_LABELS = {
+  orders: 'Commandes : consulter, ouvrir, compléter, faire avancer le traitement',
+  orders_close: 'Commandes : clôturer (terminée, livrée)',
+  orders_cancel: 'Commandes : annuler ou refuser',
+  quotes: 'Devis et messages des devis',
+  clients: 'Fiches clients (lecture et notes)',
+  support: 'Messagerie avec les clients',
+  trainings: 'Formations, sessions et inscriptions',
+  content: 'Contenu du site : prestations, réalisations, images, avis',
+};
+/** Ensemble conseillé pour une secrétaire ou un membre chargé des commandes (sans annulation). */
+export const ORDER_TEAM_PRESET = ['orders', 'orders_close', 'quotes', 'clients', 'support'];
+/** Cocher un droit dépendant coche « Commandes » ; décocher « Commandes » retire ses dépendants. */
+export function togglePermission(list, p) {
+  const has = list.includes(p);
+  let next = has ? list.filter((x) => x !== p) : [...list, p];
+  if (!has && ['orders_close', 'orders_cancel'].includes(p) && !next.includes('orders')) next = [...next, 'orders'];
+  if (has && p === 'orders') next = next.filter((x) => !['orders_close', 'orders_cancel'].includes(x));
+  return next;
+}
 export const PAYMENT_LABELS = { non_paye: 'Non payé', acompte: 'Acompte payé', paye: 'Payé' };
 export const TRAINING_STATUSES = ['Nouvelle demande', 'Contacté', 'Inscrit', 'Terminé', 'Annulé'];
 

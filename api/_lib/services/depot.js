@@ -158,7 +158,7 @@ export async function submit(token, input) {
     await logActivity({ id: null, role: 'guest' }, 'order.created', 'order', o.id, { origin: 'depot', files: ids.length, mode: details.mode, category: picked.category?.name || null });
     const summary = [picked.category?.name, message && message.slice(0, 90)].filter(Boolean).join(' — ') || `${ids.length} fichier(s), sans précision`;
     await notifyTeam('orders', {
-      kind: 'order.new', title: `Nouveau dépôt ${o.number}`, body: summary, link: `/espace?commande=${o.id}`, event: 'order_new',
+      kind: 'order.new', title: `Nouveau dépôt ${o.number}`, body: summary, link: `/espace?section=commandes-qr&id=${o.id}`, event: 'order_new',
       details: [['Référence', o.number], ['Origine', 'Dépôt public (QR code / lien)'], ['Fichiers', String(ids.length)], ['Catégorie', picked.category?.name || null], ['Message', message || null], ['Contact', [contactName, contactPhone].filter(Boolean).join(' · ') || null]],
     });
     return { reference: o.number, files: ids.length };

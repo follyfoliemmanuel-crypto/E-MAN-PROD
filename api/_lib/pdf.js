@@ -252,7 +252,7 @@ const customerLines = (x) => [x.name, x.company, x.address, phone(x.phone), x.em
 // ---------------------------------------------------------------------------------------
 export async function quotePdf(actor, id) {
   const q = await getQuote(actor, id);
-  const team = isTeam(actor, 'quotes');
+  const team = isTeam(actor, 'quotes') || Boolean(q.read_only);
   const ready = !['nouveau', 'en_etude'].includes(q.status);
   if (!team && !ready) throw new HttpError(409, 'Votre devis est en cours de préparation : il sera téléchargeable dès son envoi.');
   const settings = await documentSettings();

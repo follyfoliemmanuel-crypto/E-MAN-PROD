@@ -1,16 +1,9 @@
 // Sécurité du compte (tout utilisateur) et gestion de l'équipe (administrateur).
 // L'écran n'accorde aucun droit : chaque action est vérifiée par le serveur.
 import React, { useCallback, useEffect, useState } from 'react';
-import { DEMO, security, formatDate, mfaApi } from '../lib/api.js';
+import { DEMO, security, formatDate, mfaApi, PERMISSION_LABELS, ORDER_TEAM_PRESET, togglePermission } from '../lib/api.js';
 import { PasswordInput } from '../components/PasswordInput.jsx';
 
-const PERMISSION_LABELS = {
-  quotes: 'Devis et messages des devis',
-  orders: 'Commandes',
-  trainings: 'Formations, sessions et inscriptions',
-  content: 'Contenu du site : prestations, réalisations, images, avis',
-  clients: 'Fiches clients (lecture et notes)',
-};
 const ROLE_LABELS = { client: 'Client', staff: 'Staff', admin: 'Administrateur' };
 const METHOD_LABELS = { password: 'Mot de passe', google: 'Google', reset: 'Lien de réinitialisation', verify: 'Lien de confirmation' };
 
@@ -189,7 +182,7 @@ function MemberRow({ u, me, busy, run }) {
   const [role, setRole] = useState(u.role);
   const [perms, setPerms] = useState(u.permissions || []);
   const self = u.id === me.id;
-  const toggle = (p) => setPerms((list) => (list.includes(p) ? list.filter((x) => x !== p) : [...list, p]));
+  const toggle = (p) => setPerms((list) => togglePermission(list, p));
   return (
     <li className="memberRow">
       <div className="memberHead">
@@ -210,6 +203,7 @@ function MemberRow({ u, me, busy, run }) {
           {role === 'staff' && (
             <fieldset className="permList">
               <legend>Droits accordés</legend>
+              <button type="button" className="linkBtn" onClick={() => setPerms((list) => [...new Set([...list, ...ORDER_TEAM_PRESET])])}>Cocher l’ensemble « gestion des commandes » (sans annulation)</button>
               {Object.entries(PERMISSION_LABELS).map(([k, v]) => (
                 <label key={k} className="check"><input type="checkbox" checked={perms.includes(k)} onChange={() => toggle(k)} /> {v}</label>
               ))}

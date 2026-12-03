@@ -162,8 +162,27 @@ export async function loadQuote(actor, id) {
   return q;
 }
 
+/**
+ * Équipe « commandes » sans le droit « Devis » : le devis d'origine d'une commande reste lisible
+ * (lecture seule, aucun changement de statut ni de prix), car il sert à traiter la commande.
+ */
+export async function linkedToOrder(actor, id) {
+  if (isTeam(actor, 'quotes') || !isTeam(actor, 'orders')) return false;
+  return Boolean(await one('select 1 as ok from orders where quote_id = $1 limit 1', [id]));
+}
+
 export async function getQuote(actor, id) {
   await expireOverdue();
+  if (await linkedToOrder(actor, id)) {
+    const q = await one(`select ${ADMIN_COLS} from quotes q where q.id = $1`, [id]);
+    const [items, files, order, history] = await Promise.all([
+      query(`select ${ITEM_COLS} from quote_items where quote_id = $1 order by sort, created_at`, [id]),
+      filesOf('quote', id),
+      one('select id, number, status from orders where quote_id = $1', [id]),
+      historyOf('quote', id),
+    ]);
+    return { ...q, items, files, order, history, allowed: [], read_only: true };
+  }
   const q = await loadQuote(actor, id);
   const admin = isTeam(actor, 'quotes');
   if (!admin) delete q.admin_note;

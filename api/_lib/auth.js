@@ -280,12 +280,17 @@ export async function requireUser(req) {
 /** Permissions qu'un administrateur peut accorder à un membre STAFF. */
 export const PERMISSIONS = {
   quotes: 'Devis et messages des devis',
-  orders: 'Commandes',
+  orders: 'Commandes : consulter, ouvrir, compléter, faire avancer le traitement',
+  orders_close: 'Commandes : clôturer (terminée, livrée)',
+  orders_cancel: 'Commandes : annuler ou refuser',
   trainings: 'Formations, sessions et inscriptions',
   content: 'Contenu du site : prestations, réalisations, images, avis',
   clients: 'Fiches clients (lecture et notes)',
   support: 'Assistance : messages des clients',
 };
+
+/** Droits qui n'ont de sens qu'avec « Commandes ». */
+export const PERMISSION_REQUIRES = { orders_close: 'orders', orders_cancel: 'orders' };
 
 /** Droit d'un utilisateur : l'admin a tout, le staff ce qui lui a été accordé, le client rien. */
 export function can(user, permission) {

@@ -3,7 +3,9 @@
 // n'affiche que les actions que le serveur autorise (champ « allowed »).
 import React, { useCallback, useEffect, useState, useRef, useMemo } from 'react';
 import { useLive } from '../lib/live.js';
-import { MessageCircle, Paperclip, Plus, Trash2, X, Download } from 'lucide-react';
+import { MessageCircle, Paperclip, Plus, Trash2, X, Download, Search, Eye } from 'lucide-react';
+import { useApp } from '../context.js';
+import { useOrderOpen, useOpenOrders, openedLabel } from '../lib/orderPresence.js';
 import { LimitHint } from '../lib/limits.jsx';
 import {
   DEMO, QUOTE_LABELS, ORDER_LABELS, CLIENT_ORDER_LABELS, PAYMENT_LABELS, DEPOT_LABELS,
@@ -22,7 +24,7 @@ const HISTORY_LABELS = {
   'quote.created': 'Demande reçue', 'quote.updated': 'Devis modifié', 'quote.status_changed': 'Statut', 'quote.converted': 'Commande créée',
   'order.created': 'Commande créée', 'order.updated': 'Commande modifiée', 'order.status_changed': 'Statut',
   'file.uploaded': 'Fichier ajouté', 'file.deleted': 'Fichier retiré', 'migration.imported': 'Reprise de l’ancienne demande',
-  'order.specs_updated': 'Caractéristiques modifiées', 'order.files_purged': 'Fichiers effacés (fin de conservation)',
+  'order.specs_updated': 'Caractéristiques modifiées', 'order.opened': 'Ouverte', 'order.files_purged': 'Fichiers effacés (fin de conservation)',
 };
 
 function useLoader(fn, deps) {
@@ -44,6 +46,13 @@ function useLoader(fn, deps) {
   useEffect(() => { load(); }, [load]);
   return [state, load];
 }
+
+/** Date et heure : « 3 déc. 2026 à 10:42 ». */
+const dateTime = (iso) => (iso ? new Date(iso).toLocaleString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+/** Étape de traitement, distincte de l'ouverture (ouvrir ne traite jamais une commande). */
+export const STAGE = { en_attente: 'non_traitee', confirmee: 'en_cours', en_production: 'en_cours', en_suspens: 'en_cours', terminee: 'traitee', livree: 'traitee', annulee: 'annulee' };
+export const STAGE_LABELS = { non_traitee: 'Non traitée', en_cours: 'En cours de traitement', traitee: 'Traitée', annulee: 'Annulée' };
+const STAGE_TONE = { non_traitee: 'new', en_cours: 'work', traitee: 'done', annulee: 'off' };
 
 const Empty = ({ filtered, what }) => <p className="empty">{filtered ? 'Aucun résultat pour cette recherche.' : `Aucun${what.endsWith('e') ? 'e' : ''} ${what} pour le moment.`}</p>;
 
@@ -119,7 +128,8 @@ function QuoteDetail({ id, isAdmin, notify, onClose, onChanged }) {
   };
   if (loading && !q) return <section className="recordPanel"><p className="muted">Chargement…</p></section>;
   if (error) return <section className="recordPanel"><p className="formError" role="alert">{error}</p></section>;
-  const editable = isAdmin && ['nouveau', 'en_etude'].includes(q.status);
+  const readOnly = Boolean(q.read_only);
+  const editable = isAdmin && !readOnly && ['nouveau', 'en_etude'].includes(q.status);
   const labels = isAdmin ? QUOTE_ACTIONS.admin : QUOTE_ACTIONS.client;
   return (
     <section className="recordPanel" aria-labelledby={`devis-${q.id}`}>
@@ -171,10 +181,11 @@ function QuoteDetail({ id, isAdmin, notify, onClose, onChanged }) {
       </div>
 
       <div className="recordGrid">
-        <Files list={q.files} purpose="quote" targetId={q.id} canAdd={!['annule', 'refuse', 'expire'].includes(q.status)} notify={notify} onAdded={reload} />
-        <History items={q.history} labels={QUOTE_LABELS} />
+        <Files list={q.files} purpose="quote" targetId={q.id} canAdd={!readOnly && !['annule', 'refuse', 'expire'].includes(q.status)} notify={notify} onAdded={reload} />
+        <History items={q.history} labels={QUOTE_LABELS} withActor={readOnly} />
       </div>
-      <Thread target={{ quote_id: q.id }} isAdmin={isAdmin} notify={notify} />
+      {readOnly ? <p className="hint">Devis d’origine de la commande, en lecture seule. Le modifier ou y répondre demande le droit « Devis ».</p>
+        : <Thread target={{ quote_id: q.id }} isAdmin={isAdmin} notify={notify} />}
     </section>
   );
 }
@@ -251,46 +262,107 @@ export function ItemsEditor({ quote, busy, onSave, withValidity = true, saveLabe
 // ---------------------------------------------------------------------------
 // Commandes
 // ---------------------------------------------------------------------------
-export function OrdersPanel({ isAdmin, notify, search, onChanged, initialId = null }) {
+export function OrdersPanel({ isAdmin, notify, search: initialSearch = '', onChanged, initialId = null, scope = null }) {
+  // scope : « qr » = commandes reçues par QR code (dépôt public) ; « classic » = toutes les autres.
+  // Une seule table de commandes : les deux listes sont deux vues des mêmes données.
+  const qr = scope === 'qr';
+  const { user } = useApp();
   const [open, setOpen] = useState(initialId);
   const [status, setStatus] = useState('');
+  const [stage, setStage] = useState(qr ? 'a_traiter' : '');
   const [mine, setMine] = useState(false);
   const [origin, setOrigin] = useState('');
-  const [{ loading, data, error }, reload] = useLoader(() => fetchOrders({ status, origin, ...(mine ? { assigned: 'me' } : {}) }), [status, mine, origin]);
+  const [view, setView] = useState('');
+  const [q, setQ] = useState(initialSearch);
+  const sentOrigin = qr ? 'depot' : scope === 'classic' ? (origin || 'classique') : origin;
+  const [{ loading, data, error }, reload] = useLoader(() => fetchOrders({ status, origin: sentOrigin, ...(mine ? { assigned: 'me' } : {}) }), [status, mine, sentOrigin]);
   // Nouvelle commande d'un client, changement de statut : la liste se met à jour toute seule.
-  useLive((n) => n.kind.startsWith('order.'), () => reload(), [status, mine, origin]);
-  const rows = (data || []).filter((o) => !search || [o.number, o.customer_name, o.customer_phone, o.summary].join(' ').toLowerCase().includes(search));
-  const LABELS = isAdmin ? ORDER_LABELS : CLIENT_ORDER_LABELS;
+  useLive((n) => n.kind.startsWith('order.'), () => reload(), [status, mine, sentOrigin]);
+  const openNow = useOpenOrders(isAdmin);
+  // Une commande vient d'être ouverte ou libérée : la liste se relit (dernière ouverture, filtres).
+  const openKey = Object.keys(openNow).sort().join(',');
+  const firstOpenKey = useRef(true);
+  useEffect(() => { if (firstOpenKey.current) { firstOpenKey.current = false; return; } reload(); }, [openKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const search = q.trim().toLowerCase();
+  const rows = (data || []).filter((o) => (!search || [o.number, o.customer_name, o.customer_phone, o.summary, o.request_details?.message, o.request_details?.category?.name].join(' ').toLowerCase().includes(search))
+    && (!stage || (stage === 'a_traiter' ? ['non_traitee', 'en_cours'].includes(STAGE[o.status]) : STAGE[o.status] === stage))
+    && (view !== 'ouvertes' || openNow[o.id]?.length) && (view !== 'jamais' || !o.last_opened_at));
+  const LABELS = isAdmin ? (qr ? DEPOT_LABELS : ORDER_LABELS) : CLIENT_ORDER_LABELS;
   const pending = isAdmin && !status ? (data || []).filter((o) => o.status === 'en_attente').length : 0;
-  const pendingDepot = isAdmin && !status ? (data || []).filter((o) => o.status === 'en_attente' && o.origin === 'depot').length : 0;
+  const pendingDepot = isAdmin && !status && !scope ? (data || []).filter((o) => o.status === 'en_attente' && o.origin === 'depot').length : 0;
   const labelOf = (o) => (isAdmin && o.origin === 'depot' ? DEPOT_LABELS : LABELS)[o.status];
   const depotSummary = (o) => {
     const r = o.request_details || {};
     return [r.category?.name, r.message && (r.message.length > 70 ? `${r.message.slice(0, 70)}…` : r.message)].filter(Boolean).join(' — ') || 'Sans précision (à voir avec le client)';
   };
+  const opening = (o) => {
+    const live = openNow[o.id];
+    if (live?.length) return <span className="tag opened" title={`Depuis ${dateTime(live[0].since)}`}><Eye size={12} aria-hidden="true" /> {openedLabel(live, user?.id)}</span>;
+    if (o.last_opened_at) return <small>Dernière ouverture : {o.last_opened_name || 'membre retiré'}, {dateTime(o.last_opened_at)}</small>;
+    return isAdmin ? <small className="neverOpened">Jamais ouverte</small> : null;
+  };
   if (loading && !data) return <p className="empty">Chargement…</p>;
   if (error) return <p className="formError" role="alert">{error}</p>;
+  const filtered = Boolean(search || status || mine || origin || view || (stage && stage !== 'a_traiter'));
   return (
     <>
       <div className="filterBar slim">
+        {isAdmin && (
+          <label className="searchBox"><Search size={16} aria-hidden="true" /><span className="sr">Rechercher</span>
+            <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder={qr ? 'Référence, nom, téléphone, message' : 'Numéro, client, téléphone, prestation'} /></label>
+        )}
+        {isAdmin && (
+          <select aria-label="Filtrer par étape de traitement" value={stage} onChange={(e) => setStage(e.target.value)}>
+            <option value="">Toutes les étapes</option><option value="a_traiter">À traiter (non traitées et en cours)</option>
+            {Object.entries(STAGE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+        )}
         <select aria-label="Filtrer par statut" value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">Tous les statuts</option>{Object.entries(LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
         </select>
-        {isAdmin && (
+        {isAdmin && !qr && (
           <select aria-label="Filtrer par origine" value={origin} onChange={(e) => setOrigin(e.target.value)}>
-            <option value="">Toutes les origines</option><option value="depot">Dépôt par QR code</option><option value="client">Espace client</option><option value="devis">Devis accepté</option>
+            {scope === 'classic'
+              ? <><option value="">Toutes les commandes classiques</option><option value="client">Espace client</option><option value="devis">Devis accepté</option><option value="atelier">Créée par l’atelier</option></>
+              : <><option value="">Toutes les origines</option><option value="depot">Dépôt par QR code</option><option value="client">Espace client</option><option value="devis">Devis accepté</option></>}
+          </select>
+        )}
+        {isAdmin && (
+          <select aria-label="Filtrer par ouverture" value={view} onChange={(e) => setView(e.target.value)}>
+            <option value="">Ouvertes ou non</option><option value="ouvertes">Ouvertes en ce moment</option><option value="jamais">Jamais ouvertes</option>
           </select>
         )}
         {isAdmin && <label className="check"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} /> Seulement celles qui me sont confiées</label>}
       </div>
       {pending > 0 && (
         <p className="notice pendingOrders" role="status">
-          <strong>{pending === 1 ? '1 nouvelle commande attend' : `${pending} nouvelles commandes attendent`} votre confirmation{pendingDepot ? ` (dont ${pendingDepot} reçue${pendingDepot > 1 ? 's' : ''} par QR code)` : ''}.</strong>{' '}
-          <button type="button" className="linkBtn" onClick={() => setStatus('en_attente')}>Les afficher</button>
+          <strong>{qr ? (pending === 1 ? '1 nouveau dépôt attend' : `${pending} nouveaux dépôts attendent`) : (pending === 1 ? '1 nouvelle commande attend' : `${pending} nouvelles commandes attendent`)} votre {qr ? 'prise en charge' : 'confirmation'}{pendingDepot ? ` (dont ${pendingDepot} reçue${pendingDepot > 1 ? 's' : ''} par QR code)` : ''}.</strong>{' '}
+          <button type="button" className="linkBtn" onClick={() => { setStage(''); setStatus('en_attente'); }}>Les afficher</button>
         </p>
       )}
-      {open && <OrderDetail id={open} isAdmin={isAdmin} notify={notify} onClose={() => setOpen(null)} onChanged={() => { reload(); onChanged?.(); }} />}
-      {!rows.length ? <Empty filtered={Boolean(search || status || mine || origin)} what="commande" /> : (
+      {open && <OrderDetail id={open} isAdmin={isAdmin} notify={notify} onClose={() => { setOpen(null); reload(); }} onChanged={() => { reload(); onChanged?.(); }} />}
+      {!rows.length ? <Empty filtered={filtered} what={qr ? 'commande par QR code' : 'commande'} /> : qr ? (
+        <div className="tableScroll">
+          <table className="table qrOrders">
+            <thead><tr>
+              <th scope="col">Référence</th><th scope="col">Client</th><th scope="col">Documents et demande</th>
+              <th scope="col">Traitement</th><th scope="col">Ouverture</th><th scope="col"><span className="sr">Ouvrir</span></th>
+            </tr></thead>
+            <tbody>
+              {rows.map((o) => (
+                <tr key={o.id} className={[open === o.id && 'current', openNow[o.id]?.length && 'isOpened', o.status === 'en_attente' && !o.last_opened_at && 'isNew'].filter(Boolean).join(' ') || undefined}>
+                  <td className="ref">{o.number}<small>Reçue le {dateTime(o.created_at)}</small><small><span className="tag qr">QR code</span></small></td>
+                  <td>{o.customer_name === 'Dépôt public' ? <span className="muted">Non renseigné</span> : o.customer_name.replace(/ \(dépôt\)$/, '')}{o.customer_phone && <small>{o.customer_phone}</small>}</td>
+                  <td className="wide">{depotSummary(o)}<small>{o.files_count} document{o.files_count > 1 ? 's' : ''} ou photo{o.files_count > 1 ? 's' : ''}{o.files_purged_at ? ' (effacés)' : ''}</small>{o.assigned_name && <small>Suivie par {o.assigned_name}</small>}</td>
+                  <td><span className={`tag ${STAGE_TONE[STAGE[o.status]]}`}>{STAGE_LABELS[STAGE[o.status]]}</span><small>{labelOf(o)}</small></td>
+                  <td>{opening(o)}</td>
+                  <td><button type="button" className={`btn btnSmall ${o.status === 'en_attente' ? 'btnPrimary' : 'btnGhost'}`} onClick={() => setOpen(o.id)} aria-label={`${o.status === 'en_attente' ? 'Traiter' : 'Ouvrir'} la commande ${o.number}`}>{o.status === 'en_attente' ? 'Traiter' : 'Ouvrir'}</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
         <div className="tableScroll">
           <table className="table">
             <thead><tr>
@@ -299,8 +371,8 @@ export function OrdersPanel({ isAdmin, notify, search, onChanged, initialId = nu
             </tr></thead>
             <tbody>
               {rows.map((o) => (
-                <tr key={o.id} className={open === o.id ? 'current' : undefined}>
-                  <td className="ref">{o.number}<small>{formatDate(o.created_at)}</small>{o.origin === 'depot' && isAdmin && <small><span className="tag qr">QR code</span></small>}</td>
+                <tr key={o.id} className={[open === o.id && 'current', openNow[o.id]?.length && 'isOpened'].filter(Boolean).join(' ') || undefined}>
+                  <td className="ref">{o.number}<small>{formatDate(o.created_at)}</small>{o.origin === 'depot' && isAdmin && <small><span className="tag qr">QR code</span></small>}{isAdmin && openNow[o.id]?.length > 0 && <small>{opening(o)}</small>}</td>
                   {isAdmin && <td>{o.customer_name}<small>{o.customer_phone}</small></td>}
                   <td className="wide">{o.origin === 'depot' && isAdmin && !o.summary ? <>{depotSummary(o)}<small>{o.files_count} fichier{o.files_count > 1 ? 's' : ''}</small></> : o.summary}{o.due_on && <small>Prévue le {formatDate(o.due_on)}</small>}{isAdmin && o.assigned_name && <small>Suivie par {o.assigned_name}</small>}</td>
                   <td><span className={`tag ${ORDER_TONE[o.status]}`}>{labelOf(o)}</span></td>
@@ -322,6 +394,10 @@ function OrderDetail({ id, isAdmin, notify, onClose, onChanged }) {
   const [{ loading, data: o, error }, reload] = useLoader(() => getOrder(id), [id]);
   useLive((n) => !isAdmin && (n.kind.startsWith('order.') || n.kind.startsWith('invoice.') || n.kind.startsWith('payment.')) && String(n.link || '').includes(id), () => reload(), [id, isAdmin], { resync: !isAdmin });
   const [{ data: members }] = useLoader(() => (isAdmin ? space.members().then((r) => r.members) : Promise.resolve([])), [isAdmin]);
+  // Équipe : la commande est annoncée « ouverte » à tous les membres tant que cette fiche est affichée.
+  const { user } = useApp();
+  const viewers = useOrderOpen(id, isAdmin);
+  const [showQuote, setShowQuote] = useState(false);
   const [v, setV] = useState(null);
   const [busy, setBusy] = useState(false);
   const [comment, setComment] = useState('');
@@ -355,6 +431,8 @@ function OrderDetail({ id, isAdmin, notify, onClose, onChanged }) {
   const isDepot = o.origin === 'depot';
   const LABELS = isAdmin ? (isDepot ? DEPOT_LABELS : ORDER_LABELS) : CLIENT_ORDER_LABELS;
   const waiting = o.status === 'en_attente';
+  const may = (to) => (o.allowed || []).includes(to);
+  const others = viewers.filter((x) => x.user_id !== user?.id);
   async function decide(to) {
     if (to === 'annulee' && !isDepot && !(await confirm({ title: `Refuser la commande ${o.number} ?`, text: 'Le client est prévenu dans son espace et par e-mail. Pensez à lui écrire pourquoi (messages ci-dessous ou WhatsApp).', confirm: 'Refuser la commande', danger: true }))) return;
     if (to === 'annulee' && isDepot && !(await confirm({ title: `Annuler le dépôt ${o.number} ?`, text: 'La demande et son historique restent consultables ; les fichiers seront effacés après la durée de conservation.', confirm: 'Annuler la demande', danger: true }))) return;
@@ -382,25 +460,40 @@ function OrderDetail({ id, isAdmin, notify, onClose, onChanged }) {
         <div>
           <h2 id={`commande-${o.id}`} className="subTitle">Commande {o.number}</h2>
           <p className="muted">
-            {isDepot ? 'Reçue par dépôt public (QR code)' : o.origin === 'client' ? 'Envoyée' : 'Créée'} le {formatDate(o.created_at)}{o.quote_number && <> · devis {o.quote_number}</>}
+            {isDepot ? 'Reçue par dépôt public (QR code)' : o.origin === 'client' ? 'Envoyée' : 'Créée'} le {isAdmin ? dateTime(o.created_at) : formatDate(o.created_at)}
+            {o.quote_number && (isAdmin && o.quote_id
+              ? <> · <button type="button" className="linkBtn" aria-expanded={showQuote} onClick={() => setShowQuote((x) => !x)}>devis {o.quote_number}</button></>
+              : <> · devis {o.quote_number}</>)}
             {o.wanted_on && <> · souhaitée pour le {formatDate(o.wanted_on)}</>}
             {o.due_on && <> · prévue le {formatDate(o.due_on)}</>}{o.delivered_at && <> · livrée le {formatDate(o.delivered_at)}</>}
           </p>
         </div>
+        {isAdmin && o.stage && <span className={`tag ${STAGE_TONE[o.stage]}`}>{STAGE_LABELS[o.stage]}</span>}
         <span className={`tag ${ORDER_TONE[o.status]}`}>{LABELS[o.status]}</span>
         <button type="button" className="iconBtn" onClick={onClose} aria-label="Fermer la commande"><X size={18} aria-hidden="true" /></button>
       </header>
+      {isAdmin && (
+        <p className={`openingBar${others.length ? ' shared' : ''}`} role="status">
+          <Eye size={15} aria-hidden="true" />
+          <span>
+            {others.length ? <><strong>{openedLabel(others, user?.id).replace('Ouverte par', 'Déjà ouverte par')}</strong> (depuis {dateTime(others[0].since)}). </> : <>Ouverte par vous. Les autres membres le voient. </>}
+            <span className="muted">Ouvrir une commande ne la marque pas comme traitée.</span>
+          </span>
+        </p>
+      )}
+      {isAdmin && showQuote && o.quote_id && <QuoteDetail id={o.quote_id} isAdmin notify={notify} onClose={() => setShowQuote(false)} onChanged={() => {}} />}
       {isAdmin && isDepot && !o.customer_phone && <p className="recordClient"><strong>{o.customer_name}</strong> · client non identifié : il a reçu la référence <strong>{o.number}</strong> à présenter à l’accueil.</p>}
-      {isAdmin && (!isDepot || o.customer_phone) && <p className="recordClient"><strong>{o.customer_name}</strong> · <a className="waLink" href={waLink(o.customer_phone, `Bonjour ${o.customer_name}, ici E-MAN PROD au sujet de votre commande ${o.number}.`)} target="_blank" rel="noreferrer"><MessageCircle size={13} aria-hidden="true" />{o.customer_phone}</a></p>}
+      {isAdmin && (!isDepot || o.customer_phone) && <p className="recordClient"><strong>{o.customer_name}</strong> · <a className="waLink" href={waLink(o.customer_phone, `Bonjour ${o.customer_name}, ici E-MAN PROD au sujet de votre commande ${o.number}.`)} target="_blank" rel="noreferrer"><MessageCircle size={13} aria-hidden="true" />{o.customer_phone}</a>
+        {o.customer && <span className="muted">{[o.customer.email, o.customer.company_name, o.customer.city, o.customer.whatsapp && o.customer.whatsapp !== o.customer_phone && `WhatsApp ${o.customer.whatsapp}`, `${o.customer.orders_count} commande${o.customer.orders_count > 1 ? 's' : ''} au total`].filter(Boolean).map((x) => ` · ${x}`).join('')}</span>}</p>}
       {!isAdmin && waiting && <p className="notice" role="status">Commande envoyée. L’atelier la vérifie et vous confirme le prix et la date. Vous serez prévenu ici et par e-mail.</p>}
       {!isAdmin && o.status === 'terminee' && <p className="notice" role="status">Votre commande est prête. Contactez-nous pour convenir du retrait ou de la livraison.</p>}
       {isAdmin && isDepot && ['en_attente', 'en_suspens'].includes(o.status) && (
         <div className="decisionBox">
           <p><strong>{waiting ? 'Nouveau dépôt de fichiers.' : 'En attente de précisions du client.'}</strong> Ouvrez les fichiers et lisez la demande. Il manque une information ? Voyez-la avec le client, complétez les caractéristiques, puis prenez la demande en charge.</p>
           <div className="formActions">
-            <button type="button" className="btn btnPrimary btnSmall" disabled={busy} onClick={() => decide('confirmee')}>Prendre en charge</button>
-            {waiting && <button type="button" className="btn btnGhost btnSmall" disabled={busy} onClick={() => decide('en_suspens')}>Mettre en attente</button>}
-            <button type="button" className="btn btnGhost btnSmall" disabled={busy} onClick={() => decide('annulee')}>Annuler</button>
+            {may('confirmee') && <button type="button" className="btn btnPrimary btnSmall" disabled={busy} onClick={() => decide('confirmee')}>Prendre en charge</button>}
+            {waiting && may('en_suspens') && <button type="button" className="btn btnGhost btnSmall" disabled={busy} onClick={() => decide('en_suspens')}>Mettre en attente</button>}
+            {may('annulee') && <button type="button" className="btn btnGhost btnSmall" disabled={busy} onClick={() => decide('annulee')}>Annuler</button>}
           </div>
         </div>
       )}
@@ -408,8 +501,8 @@ function OrderDetail({ id, isAdmin, notify, onClose, onChanged }) {
         <div className="decisionBox">
           <p><strong>Nouvelle commande du client.</strong> Vérifiez les lignes, fixez les prix et la date promise si vous les connaissez, puis confirmez-la ou refusez-la.</p>
           <div className="formActions">
-            <button type="button" className="btn btnPrimary btnSmall" disabled={busy} onClick={() => decide('confirmee')}>Confirmer la commande</button>
-            <button type="button" className="btn btnGhost btnSmall" disabled={busy} onClick={() => decide('annulee')}>Refuser la commande</button>
+            {may('confirmee') && <button type="button" className="btn btnPrimary btnSmall" disabled={busy} onClick={() => decide('confirmee')}>Confirmer la commande</button>}
+            {may('annulee') && <button type="button" className="btn btnGhost btnSmall" disabled={busy} onClick={() => decide('annulee')}>Refuser la commande</button>}
           </div>
         </div>
       )}

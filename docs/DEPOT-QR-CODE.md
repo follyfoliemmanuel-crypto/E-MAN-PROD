@@ -102,3 +102,12 @@ Aucune nouvelle fonction Vercel : tout passe par `orders.js` et `files.js`.
 2. Déploiement Vercel. La migration 015 s'applique au build. Sans redéploiement, on peut exécuter `db/migrations/015_depot.sql` dans Neon.
 3. **Aucune nouvelle variable d'environnement.** `CRON_SECRET` doit déjà exister pour la tâche quotidienne.
 4. Dans le tableau de bord, *Dépôt par QR code* : vérifier les réglages, imprimer l'affiche et tester un envoi avec un téléphone.
+
+## v4.3.1 — Renforcement des routes API
+
+- Réglages du dépôt : administrateur ET code Google Authenticator récent (comme les autres réglages du site).
+- Dépôt public : limite avant journalisation des robots (le journal ne peut pas être inondé), limite sur le retrait de fichiers, IP jamais stockée en clair dans les compteurs.
+- Tâche planifiée : secret comparé à temps constant sur empreintes (aucune erreur serveur avec un en-tête inattendu).
+- Toutes les réponses de l'API : `Cross-Origin-Resource-Policy: same-origin` (aucun autre site ne peut les inclure).
+- Messagerie : limite sur les marquages « lu / non lu ».
+- Contrôle systématique ajouté aux tests : 26 vérifications (sans connexion, client, collaboratrice, autre client, CSRF, formats, tailles, méthodes, fuites).

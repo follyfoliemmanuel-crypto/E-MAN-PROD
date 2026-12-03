@@ -88,6 +88,7 @@ export default handler({
     const user = await requireUser(req);
     const actor = actorOf(user);
     const body = await readJson(req);
+    if (body.action === 'unread' || body.action === 'read') await rateLimit(`inbox-read:${user.id}`, 240, 10, 'Trop de demandes. Réessayez dans un moment.');
     if (body.action === 'unread') {
       const { ids } = s.parse(z.object({ ids: s.list(s.uuid('Notification'), 'Notifications', { max: 200 }).refine((l) => l.length > 0, 'Choisissez au moins une notification.') }), body);
       return send(res, 200, await inbox.markNotificationsUnread(actor, ids));

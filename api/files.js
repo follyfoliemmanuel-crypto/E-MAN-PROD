@@ -12,7 +12,7 @@
 // Le navigateur envoie les fichiers directement à Cloudinary : ils ne transitent jamais par
 // cette fonction. En développement sans Cloudinary : PUT/GET ?local=… (dossier .uploads/).
 import { z } from 'zod';
-import { timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual, createHash } from 'node:crypto';
 import { applyRetention } from './_lib/services/retention.js';
 import { handler, send, readJson, HttpError, readQuery, Q, logError } from './_lib/http.js';
 import { currentUser, requireUser, requireAdmin, rateLimit } from './_lib/auth.js';
@@ -77,7 +77,10 @@ export default handler({
       // Nettoyage quotidien lancé par Vercel Cron (vercel.json), authentifié par CRON_SECRET.
       const secret = process.env.CRON_SECRET;
       const given = String(req.headers.authorization || '');
-      if (!secret || given.length !== secret.length + 7 || !timingSafeEqual(Buffer.from(given), Buffer.from(`Bearer ${secret}`))) throw new HttpError(404, 'Adresse inconnue.');
+      // Comparaison à temps constant sur des empreintes de même longueur (aucun indice laissé par
+      // la longueur ou un caractère inattendu).
+      const digest = (v) => createHash('sha256').update(v).digest();
+      if (!secret || !timingSafeEqual(digest(given), digest(`Bearer ${secret}`))) throw new HttpError(404, 'Adresse inconnue.');
       // Dépôts par QR code : fichiers des commandes terminées effacés après le délai choisi.
       const { purgeExpired } = await import('./_lib/services/depot.js');
       const depot = await purgeExpired().catch((err) => { logError('depot.purge_failed', err); return { error: true }; });

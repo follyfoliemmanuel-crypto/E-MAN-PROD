@@ -39,6 +39,7 @@ export async function publicConfig() {
 }
 
 async function sessionOf(token) {
+  // Jeton : 32 octets aléatoires (256 bits) ; seule son empreinte est en base.
   if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw new HttpError(401, 'Session d’envoi expirée. Rechargez la page et réessayez.');
   const s = await one(`select id, created_at, claimed_at, order_id, submitted_at, ip_hash from depot_sessions
                         where token_hash = $1 and created_at > now() - ($2 || ' hours')::interval`, [sha(token), String(SESSION_HOURS)]);
@@ -50,12 +51,15 @@ async function sessionOf(token) {
 export async function start(ip, { website = '', elapsed_ms: elapsed = 0 } = {}) {
   const c = await depotConfig();
   if (!c.enabled) throw new HttpError(503, 'Le dépôt de fichiers est momentanément fermé. Présentez-vous à l’accueil ou écrivez-nous sur WhatsApp.');
-  // Champ invisible rempli ou formulaire « rempli » en moins d'une seconde : robot.
+  const h = ipHash(ip);
+  // Champ invisible rempli ou formulaire « rempli » en moins d'une seconde : robot. La limite
+  // passe AVANT le journal : un robot ne peut pas remplir le journal de sécurité.
   if (String(website).trim() || !(Number(elapsed) >= 800)) {
-    await logActivity({ id: null, role: 'guest' }, 'security.depot_blocked', 'depot', 'start', { reason: String(website).trim() ? 'champ piège' : 'trop rapide' });
+    await rateLimit(`depot:bot:${h}`, 20, 60, 'Envoi refusé. Réessayez plus tard.');
+    const logged = await rateLimit(`depot:botlog:${h}`, 3, 60).then(() => true, () => false);
+    if (logged) await logActivity({ id: null, role: 'guest' }, 'security.depot_blocked', 'depot', 'start', { reason: String(website).trim() ? 'champ piège' : 'trop rapide' });
     throw new HttpError(400, 'Envoi refusé. Rechargez la page et réessayez.');
   }
-  const h = ipHash(ip);
   await rateLimit(`depot:start:${h}`, 12, 60, 'Trop d’envois depuis cette connexion. Réessayez dans une heure ou présentez-vous à l’accueil.');
   await rateLimit(`depot:day:${h}`, 40, 24 * 60, 'Limite d’envois atteinte pour aujourd’hui. Présentez-vous à l’accueil.');
   await rateLimit('depot:global', 1500, 24 * 60, 'Le service de dépôt est très sollicité. Réessayez plus tard ou présentez-vous à l’accueil.');
@@ -76,7 +80,8 @@ export async function signFile(ip, token, file) {
   return createDepotUpload(s.id, file, { formats: DEPOT_FORMATS, maxBytes: c.max_file_mb * MB });
 }
 
-export async function removeFile(token, fileId) {
+export async function removeFile(ip, token, fileId) {
+  await rateLimit(`depot:remove:${ipHash(ip)}`, 120, 60, 'Trop de demandes depuis cette connexion. Réessayez dans une heure.');
   const s = await sessionOf(token);
   if (s.order_id) throw new HttpError(409, 'Cette demande est déjà envoyée.');
   return removeDepotFile(s.id, fileId);

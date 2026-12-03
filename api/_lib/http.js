@@ -36,6 +36,8 @@ export function send(res, status, body, headers = {}) {
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  // Réponses de l'API lisibles seulement par le site lui-même (pas d'inclusion par un autre site).
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
   for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
   res.end(JSON.stringify(body));
 }

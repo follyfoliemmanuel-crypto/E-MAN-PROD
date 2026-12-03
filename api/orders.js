@@ -20,6 +20,8 @@ import { z } from 'zod';
 import { handler, send, readJson, readQuery, Q, clientIp } from './_lib/http.js';
 import { requireUser, requirePermission, requireAdmin, rateLimit, can } from './_lib/auth.js';
 import * as depot from './_lib/services/depot.js';
+import { createHash } from 'node:crypto';
+import { assertRecentMfa } from './_lib/mfa.js';
 import { actorOf } from './_lib/activity.js';
 import * as s from './_lib/schemas.js';
 import * as orders from './_lib/services/orders.js';
@@ -103,9 +105,9 @@ export default handler({
       const ip = clientIp(req);
       if (body.action === 'depot.start') return send(res, 201, await depot.start(ip, { website: String(body.website || ''), elapsed_ms: Number(body.elapsed_ms) }));
       if (body.action === 'depot.file') return send(res, 201, await depot.signFile(ip, body.token, s.parse(depotFileSchema, body)));
-      if (body.action === 'depot.remove') return send(res, 200, await depot.removeFile(body.token, s.parse(s.uuid('Fichier'), body.id)));
+      if (body.action === 'depot.remove') return send(res, 200, await depot.removeFile(ip, body.token, s.parse(s.uuid('Fichier'), body.id)));
       if (body.action === 'depot.submit') {
-        await rateLimit(`depot:submit:${ip}`, 40, 60, 'Trop d’envois depuis cette connexion. Réessayez dans une heure.');
+        await rateLimit(`depot:submit:${createHash('sha256').update(ip).digest('hex').slice(0, 32)}`, 40, 60, 'Trop d’envois depuis cette connexion. Réessayez dans une heure.');
         const data = s.parse(depotSubmitSchema, body);
         return send(res, 201, await depot.submit(data.token, data));
       }
@@ -114,7 +116,8 @@ export default handler({
     const user = await requireUser(req);
     const actor = actorOf(user);
     if (body.action === 'depot.settings') {
-      await requireAdmin(req);
+      // Comme les autres réglages du site : administrateur, code Google Authenticator récent.
+      assertRecentMfa(await requireAdmin(req));
       return send(res, 200, { depot: await depot.saveConfig(actor, s.parse(depotSettingsSchema, body)) });
     }
     if (body.action === 'cancel') {

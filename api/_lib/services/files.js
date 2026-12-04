@@ -14,7 +14,7 @@ import { query, one } from '../db.js';
 import { scanContent, integrity } from '../scan.js';
 import { HttpError } from '../http.js';
 import { logActivity, isTeam } from '../activity.js';
-import { providerFor, providerOf, logStorageError, storageStatus } from '../storage.js';
+import { providerFor, providerForPurpose, providerOf, logStorageError, storageStatus } from '../storage.js';
 
 const MB = 1024 * 1024;
 
@@ -78,7 +78,7 @@ const TARGET_COLUMN = { quote: 'quote_id', order: 'order_id', message: 'message_
 const FILE_COLS = `f.id, f.purpose, f.original_name, f.mime_type, f.size_bytes::float8 as size_bytes, f.visibility, f.status,
   f.owner_id, f.quote_id, f.order_id, f.message_id, f.portfolio_item_id, f.enrollment_id, f.session_id, f.created_at, f.confirmed_at,
   f.depot_session_id`;
-const STORE_COLS = 'f.storage_key, f.driver, f.resource_type, f.remote_type, f.remote_version, f.remote_format';
+const STORE_COLS = 'f.storage_key, f.driver, f.resource_type, f.remote_type, f.remote_version, f.remote_format, f.storage_version';
 
 /** Appel au fournisseur : erreur journalisée (sans secret), message clair pour la personne. */
 async function guarded(op, row, fn) {
@@ -96,7 +96,10 @@ async function guarded(op, row, fn) {
  * Cloudinary (10 Mo par fichier sur l'offre gratuite, réglable par CLOUDINARY_MAX_FILE_MB).
  */
 export function maxBytesFor(purpose, env = process.env) {
-  const account = storageStatus(env).max_bytes;
+  // Fichiers envoyés sur Backblaze : pas de plafond Cloudinary, seule la règle métier s'applique.
+  const st = storageStatus(env);
+  if (st.b2.configured && st.b2.purposes.includes(purpose)) return PURPOSES[purpose].maxBytes;
+  const account = st.max_bytes;
   return account ? Math.min(PURPOSES[purpose].maxBytes, account) : PURPOSES[purpose].maxBytes;
 }
 
@@ -181,7 +184,7 @@ export async function createUpload(actor, { purpose, target_id: targetId = null,
     const [{ n }] = await query(`select count(*)::int as n from uploaded_files where ${column} = $1 and status <> 'rejected'`, [targetId]);
     if (n >= rules.perTarget) throw new HttpError(409, `${rules.perTarget} fichier(s) maximum ici. Supprimez-en un pour en ajouter un autre.`);
   }
-  const store = providerFor();
+  const store = providerForPurpose(purpose);
   const now = new Date();
   const id = randomUUID();
   const prefix = rules.visibility === 'public' ? 'public/' : '';
@@ -246,6 +249,8 @@ async function verifyUpload(actor, f) {
     // Image : Cloudinary l'a décodée, son vrai format doit être celui annoncé.
     else if (f.resource_type === 'image' && stat.format !== key) problem = 'son contenu ne correspond pas au format annoncé';
   }
+  // Backblaze : le type enregistré doit être celui signé dans l'adresse d'envoi.
+  if (!problem && store.kind === 'b2' && String(stat.contentType || '').split(';')[0] !== f.mime_type) problem = 'il n’a pas été enregistré comme prévu';
   // Fichier brut (et anciens stockages) : signature réelle des premiers octets.
   if (!problem && f.resource_type !== 'image' && !FORMATS[key]?.check(stat.head)) problem = `son contenu n’est pas un vrai fichier .${ext}`;
   // Inspection du CONTENU complet (programme ou script caché, archive piégée, PDF actif…).
@@ -268,6 +273,8 @@ async function verifyUpload(actor, f) {
     }
     throw new HttpError(422, `Fichier refusé : ${problem}.`);
   }
+  // Backblaze : la version reçue est enregistrée, pour lire et supprimer exactement cet objet.
+  if (store.kind === 'b2' && stat.version) await query('update uploaded_files set storage_version = $2 where id = $1 returning id', [id, stat.version]);
   if (store.kind === 'cloudinary') {
     await query('update uploaded_files set remote_version = $2, remote_format = $3, width = $4, height = $5, size_bytes = $6 where id = $1 returning id',
       [id, stat.version, f.resource_type === 'image' ? stat.format : null, stat.width, stat.height, stat.size]);
@@ -441,10 +448,12 @@ export async function createDepotUpload(sessionId, { filename, mime_type: declar
   const name = cleanName(filename);
   const format = formatIn(formats, name, declaredMime);
   if (!Number.isInteger(size) || size <= 0) throw new HttpError(400, 'Taille du fichier invalide.');
-  const account = storageStatus().max_bytes;
+  const st = storageStatus();
+  const onB2 = st.b2.configured && st.b2.purposes.includes('order');
+  const account = onB2 ? null : st.max_bytes;
   const max = Math.min(maxBytes, DEPOT_HARD_MAX, account || Infinity);
   if (size > max) throw new HttpError(413, `« ${name} » est trop volumineux : ${Math.round((max / MB) * 10) / 10} Mo maximum par fichier. Pour un fichier plus lourd, apportez-le sur clé USB ou envoyez-le sur WhatsApp.`);
-  const store = providerFor();
+  const store = providerForPurpose('order');
   const now = new Date();
   const id = randomUUID();
   const ext = format.key === 'jpg' ? 'jpg' : format.ext;

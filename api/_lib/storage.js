@@ -13,10 +13,14 @@
 //   s3          ancien réglage S3_* (v3.0)     LECTURE et suppression seulement, le temps de la
 //                                              migration vérifiée des anciens fichiers
 //   local       dossier .uploads/, développement uniquement (refusé sur Vercel)
+//   b2          Backblaze B2 du siège (bucket privé EMANPROD), variables B2_* : fichiers métier
+//               privés (devis, commandes, dépôts QR, formations). Cloudinary garde les photos
+//               publiques, les avatars, la messagerie et TOUS les fichiers déjà enregistrés.
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { HttpError, redact } from './http.js';
 import { s3Provider, s3Config, presignUrl, contentDisposition } from './storage/s3.js';
 import { cloudinaryProvider, cloudinaryConfig } from './storage/cloudinary.js';
+import { b2Provider, b2Config } from './storage/b2.js';
 
 export { presignUrl };
 
@@ -150,6 +154,7 @@ export function storageStatus(env = process.env) {
     max_bytes: active === 'cloudinary' ? cdn.config.maxBytes : null,
     cloudinary: { configured: Boolean(cdn.config), missing: cdn.missing, cloud: cdn.config?.cloud || null, folder: cdn.config?.folder || null },
     legacy_s3: { configured: Boolean(legacy.config) },
+    b2: (() => { const b = b2Config(env); return { configured: Boolean(b.config), missing: b.config ? [] : b.missing, partial: !b.config && b.any, purposes: b.config?.purposes || [] }; })(),
     local: { allowed: !env.VERCEL },
   };
 }
@@ -169,6 +174,11 @@ export function provider(name, env = process.env) {
     if (!c.config) throw new HttpError(503, 'Ce fichier est dans l’ancien stockage (S3_*), qui n’est plus configuré.');
     return s3Provider('s3', c.config);
   }
+  if (name === 'b2') {
+    const c = b2Config(env);
+    if (!c.config) throw new HttpError(503, 'Ce fichier est dans le stockage Backblaze, qui n’est pas configuré (B2_*).');
+    return b2Provider(c.config);
+  }
   if (name === 'local') {
     if (env.VERCEL) throw new HttpError(503, 'Le stockage local n’est pas disponible en ligne : configurez CLOUDINARY_* (voir docs/CONFIGURATION.md).');
     return localProvider(env);
@@ -181,6 +191,16 @@ export function providerFor(env = process.env) {
   const { active } = storageStatus(env);
   if (!active) throw new HttpError(503, NOT_ENABLED);
   return provider(active, env);
+}
+
+/**
+ * Fournisseur des nouveaux envois POUR UN USAGE : Backblaze pour les fichiers métier privés quand
+ * B2_* est complet, sinon le fournisseur habituel. Une configuration B2 incomplète ne bascule rien.
+ */
+export function providerForPurpose(purpose, env = process.env) {
+  const b = b2Config(env);
+  if (b.config && b.config.purposes.includes(purpose)) return b2Provider(b.config);
+  return providerFor(env);
 }
 
 /** Fournisseur d'un fichier existant : celui indiqué dans sa ligne, jamais la configuration du moment. */

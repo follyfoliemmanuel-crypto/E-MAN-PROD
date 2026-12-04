@@ -16,7 +16,7 @@ import { query, one } from '../../api/_lib/db.js';
 import { provider, providerOf, providerFor, storageStatus } from '../../api/_lib/storage.js';
 import { PURPOSES } from '../../api/_lib/services/files.js';
 
-const COLS = `id, purpose, driver, storage_key, resource_type, remote_type, remote_version, remote_format, original_name, mime_type,
+const COLS = `id, purpose, driver, storage_key, resource_type, remote_type, remote_version, remote_format, storage_version, original_name, mime_type,
   size_bytes::float8 as size_bytes, visibility, status, sha256, backed_up_at, created_at`;
 const sha = (buf) => createHash('sha256').update(buf).digest('hex');
 const clean = (m) => String(m).replace(/https?:\/\/\S+/g, '[adresse]');
@@ -161,6 +161,10 @@ async function putBack(f, data) {
       const fresh = await one(`select ${COLS} from uploaded_files where id = $1`, [f.id]);
       await query(`update portfolio_items set image_url = $2 where image_file_id = $1 returning id`, [f.id, store.publicUrl(fresh)]);
     }
+  } else if (store.kind === 'b2') {
+    // Nouvelle version de l'objet : la ligne pointe désormais sur elle.
+    const res = await store.write(f.storage_key, data, { contentType: f.mime_type });
+    await query('update uploaded_files set storage_version = $2 where id = $1 returning id', [f.id, res.version]);
   } else {
     await store.write(f.storage_key, data, { contentType: f.mime_type });
   }

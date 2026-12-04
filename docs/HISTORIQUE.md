@@ -1,5 +1,21 @@
 # Historique des versions et des vérifications
 
+## v4.5.0 — Fichiers privés sur Backblaze B2, liaison signée avec l'annexe
+
+Détail et mise en route : `docs/BACKBLAZE-ET-ANNEXE.md`. Les deux sont éteints tant que leurs
+variables sont vides.
+
+- **B2** : nouveaux fichiers de devis, commandes, dépôts QR et formations sur le bucket privé
+  EMANPROD (envoi direct signé, 2 clés séparées, version enregistrée, suppression de toutes les
+  versions). Cloudinary garde les photos, avatars, la messagerie et tous les fichiers existants.
+- **Annexe** : appels signés Ed25519 (horodatage, nonce, empreinte du contenu), au nom de
+  l'administrateur connecté, journalisés des deux côtés ; modification seulement avec un code
+  Google Authenticator récent. Migration 017 additive (`b2`, `storage_version`, `annexe_calls`).
+- Tests : faux B2 qui vérifie chaque signature S3 + vraie annexe locale : 41/41 ; pannes (annexe
+  arrêtée, mauvaise clé, droits limités, liaison absente) 9/9 ; `b2:check` 17/17 et `annexe:check`
+  4/4 contre les simulations locales ; non-régression sans B2 : 10/10, 33/33, 55/55, 26/26.
+  Annexe 0.3.0 : 37/37. **Pas encore testé contre le vrai Backblaze ni la vraie annexe en ligne.**
+
 ## v4.2.1 — Confirmation de l'adresse e-mail à l'inscription
 
 Signalé en production : après l'inscription, le lien de l'e-mail menait à la connexion, puis

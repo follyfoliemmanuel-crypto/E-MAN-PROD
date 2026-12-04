@@ -11,6 +11,10 @@
 //   auth.status                            état de la connexion Google (admin)
 //   storage.status                         état du stockage Cloudinary et des sauvegardes (admin)
 //   production.checks                      points à vérifier avant et après la mise en production (admin)
+//   annexe.link                            état de la liaison avec l'annexe, derniers appels (admin)
+//   annexe.status / annexe.orders / annexe.order / annexe.members / annexe.audit
+//                                          lecture dans l'annexe, par appel signé (admin)
+//   annexe.member_status                   activer / désactiver un membre de l'annexe (admin + code 2FA récent)
 // Anciens noms (v2.4), toujours acceptés : course.update, prestation.update, gallery.*.
 import { z } from 'zod';
 import { handler, send, readJson, HttpError } from './_lib/http.js';
@@ -23,6 +27,7 @@ import { deliverEmail, mailStatus } from './_lib/mail.js';
 import { WHATSAPP_PURPOSES, SOCIALS } from './_lib/settings.js';
 import { googleConfigured, redirectUri } from './_lib/google.js';
 import { storageStatus } from './_lib/storage.js';
+import { callAnnexe, annexeLinkStatus } from './_lib/annexe.js';
 import { siteUrl } from './_lib/http.js';
 import * as s from './_lib/schemas.js';
 import * as content from './_lib/services/content.js';
@@ -329,6 +334,31 @@ const actions = {
     return content.updateSetting(a, k, s.parse(SETTINGS[k], b.value));
   },
 };
+// --- Annexe (annexe.emanprod.com) : appels signés, au nom de l'administrateur connecté -------------
+const annexeOrderFilter = z.object({
+  status: z.enum(['recue', 'prise_en_charge', 'en_traitement', 'traitee', 'cloturee', 'annulee']).optional(),
+  kind: z.enum(['classique', 'qr']).optional(),
+  limit: z.number().int().min(1).max(100).optional(),
+  before: z.string().datetime({ offset: true }).optional(),
+}).strict();
+const annexeRef = z.object({ reference: z.string().regex(/^AX-[0-9]{4}-[0-9]{5,}$/, 'Référence invalide.') }).strict();
+const annexeAudit = z.object({ limit: z.number().int().min(1).max(200).optional(), before_id: z.number().int().positive().optional() }).strict();
+const annexeMember = z.object({
+  id: z.string().uuid('Membre invalide.'),
+  status: z.enum(['actif', 'desactive']),
+  reason: s.text('Motif', { min: 3, max: 300, req: true }),
+}).strict();
+const pick = (schema, v) => s.parse(schema, v ?? {});
+Object.assign(actions, {
+  'annexe.link': async () => annexeLinkStatus(),
+  'annexe.status': async (a) => callAnnexe(a, 'status'),
+  'annexe.orders': async (a, b) => callAnnexe(a, 'orders.list', pick(annexeOrderFilter, b.filter)),
+  'annexe.order': async (a, b) => { const p = pick(annexeRef, { reference: b.reference }); return callAnnexe(a, 'order.get', p, { target: p.reference }); },
+  'annexe.members': async (a) => callAnnexe(a, 'members.list'),
+  'annexe.audit': async (a, b) => callAnnexe(a, 'audit.list', pick(annexeAudit, b.filter)),
+  'annexe.member_status': async (a, b) => { const p = pick(annexeMember, { id: b.id, status: b.status, reason: b.reason }); return callAnnexe(a, 'member.set_status', p, { target: p.id }); },
+});
+
 // Noms de la v2.4.
 actions['course.update'] = actions['training.update'];
 actions['prestation.update'] = actions['service.update'];
@@ -348,6 +378,11 @@ export default handler({
     const fn = actions[body.action];
     if (!fn) throw new HttpError(400, 'Action inconnue.');
     const user = await requirePermission(req, permissionOf(body.action));
+    // Annexe : administrateurs seulement ; l'appel est signé au nom de la personne réellement connectée.
+    if (body.action.startsWith('annexe.')) {
+      adminOnly(user);
+      return send(res, 200, { result: await actions[body.action](user, body, req) });
+    }
     // Réglages du site (e-mails, connexion, stockage…) : action sensible, code Google Authenticator récent.
     if (body.action === 'setting.update') assertRecentMfa(user);
     const actor = actorOf(user);

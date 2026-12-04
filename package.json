@@ -1,7 +1,7 @@
 {
   "name": "eman-prod-digital",
   "private": true,
-  "version": "4.4.0",
+  "version": "4.5.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -26,6 +26,9 @@
     "db:app-role": "node scripts/db-app-role.mjs",
     "audit": "npm audit --omit=dev && npm audit",
     "storage:check": "node scripts/storage-check.mjs",
+    "b2:check": "node scripts/b2-check.mjs",
+    "annexe:keys": "node scripts/annexe-keys.mjs",
+    "annexe:check": "node scripts/annexe-check.mjs",
     "backup": "node scripts/files.mjs backup-all",
     "files:backup": "node scripts/files.mjs backup",
     "files:check": "node scripts/files.mjs check",

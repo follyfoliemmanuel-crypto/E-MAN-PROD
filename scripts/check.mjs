@@ -105,6 +105,24 @@ else {
   } catch (e) { bad(`Cloudinary injoignable (${e.message})`); }
 }
 
+console.log('\nFichiers privés (Backblaze B2, facultatif)');
+{
+  const { b2Config } = await import('../api/_lib/storage/b2.js');
+  const b = b2Config(env);
+  if (b.config) { ok(`bucket ${b.config.bucket} (${b.config.region}) : ${b.config.purposes.join(', ')}`); info('test complet (envoi, droits des clés, suppression de toutes les versions) : npm run b2:check'); }
+  else if (b.any) bad(`configuration B2 incomplète : ${b.missing.join(', ')}`, 'tant qu’elle est incomplète, tout reste sur Cloudinary');
+  else info('non configuré : tous les fichiers restent sur Cloudinary');
+}
+
+console.log('\nLiaison avec l’annexe (facultatif)');
+{
+  const { annexeConfig } = await import('../api/_lib/annexe.js');
+  const a = annexeConfig(env);
+  if (a.config) { ok(`${a.config.url}, clé ${a.config.keyId}`); info('test réel (signature acceptée, rejeu refusé) : npm run annexe:check'); }
+  else if (a.state === 'invalide') bad(`liaison mal configurée : ${a.problems.join(', ')}`, 'npm run annexe:keys génère la paire de clés');
+  else info('non configurée');
+}
+
 if (env.SITE_URL && !/localhost|127\.0\.0\.1/.test(env.SITE_URL)) {
   console.log(`\nSite en ligne (${env.SITE_URL}) : ce que le serveur Vercel voit vraiment`);
   try {

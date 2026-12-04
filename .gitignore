@@ -23,3 +23,6 @@ Thumbs.db
 .idea/
 .vscode/
 coverage/
+
+# Clé privée de la liaison avec l annexe (générée par npm run annexe:keys) : jamais versionnée
+keys/
